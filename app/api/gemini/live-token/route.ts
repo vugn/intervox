@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenAI, Modality } from '@google/genai';
+import {
+  ActivityHandling,
+  EndSensitivity,
+  GoogleGenAI,
+  Modality,
+  StartSensitivity,
+  ThinkingLevel,
+  type LiveConnectConfig,
+} from '@google/genai';
 import { checkRateLimit, verifyBearerUser } from '@/lib/server-auth';
 
 export const runtime = 'nodejs';
@@ -65,7 +73,31 @@ export async function POST(request: NextRequest) {
   }
 
   const liveModel =
-    process.env.GEMINI_LIVE_MODEL?.trim() || 'gemini-2.5-flash-native-audio-preview-12-2025';
+    process.env.GEMINI_LIVE_MODEL?.trim() || 'gemini-3.1-flash-live-preview';
+
+  const liveConfig: LiveConnectConfig = {
+    responseModalities: [Modality.AUDIO],
+    speechConfig: {
+      voiceConfig: { prebuiltVoiceConfig: { voiceName: safeVoice } },
+      languageCode: langCode,
+    },
+    thinkingConfig: /gemini-(3|4)/i.test(liveModel)
+      ? { thinkingLevel: ThinkingLevel.MINIMAL }
+      : { thinkingBudget: 0 },
+    systemInstruction: trimmedInstruction,
+    outputAudioTranscription: {},
+    inputAudioTranscription: {},
+    realtimeInputConfig: {
+      activityHandling: ActivityHandling.NO_INTERRUPTION,
+      automaticActivityDetection: {
+        disabled: false,
+        startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+        endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
+        prefixPaddingMs: 200,
+        silenceDurationMs: 1200,
+      },
+    },
+  };
 
   try {
     const ai = new GoogleGenAI({
@@ -83,16 +115,7 @@ export async function POST(request: NextRequest) {
         newSessionExpireTime,
         liveConnectConstraints: {
           model: liveModel,
-          config: {
-            responseModalities: [Modality.AUDIO],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: safeVoice } },
-              languageCode: langCode,
-            },
-            systemInstruction: trimmedInstruction,
-            outputAudioTranscription: {},
-            inputAudioTranscription: {},
-          },
+          config: liveConfig,
         },
       },
     });
@@ -108,6 +131,7 @@ export async function POST(request: NextRequest) {
       {
         token: authToken.name,
         model: liveModel,
+        languageCode: langCode,
         expireTime,
       },
       { headers: { 'Cache-Control': 'no-store' } },

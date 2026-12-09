@@ -189,16 +189,18 @@ ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
 
 -- Policies for system_settings
 CREATE POLICY "Public read access for system_settings" ON system_settings FOR SELECT USING (true);
-CREATE POLICY "Administrator full access to system_settings" ON system_settings FOR ALL
-  USING (EXISTS (SELECT 1 FROM users WHERE users.id = auth.uid() AND users.role = 'administrator'));
+CREATE POLICY "Administrator full access to system_settings" ON system_settings FOR ALL TO authenticated
+  USING (private.get_user_role() = 'administrator')
+  WITH CHECK (private.get_user_role() = 'administrator');
 
 -- Policies for notifications
-CREATE POLICY "Users can read own notifications" ON notifications FOR SELECT
-  USING (user_id IN (SELECT id FROM users WHERE auth_id = auth.uid()));
-CREATE POLICY "Users can update own notifications" ON notifications FOR UPDATE
-  USING (user_id IN (SELECT id FROM users WHERE auth_id = auth.uid()));
-CREATE POLICY "System can insert notifications" ON notifications FOR INSERT
-  WITH CHECK (user_id = get_user_id() OR get_user_role() IN ('administrator', 'lecturer'));
+CREATE POLICY "Users can read own notifications" ON notifications FOR SELECT TO authenticated
+  USING (user_id = private.get_user_id());
+CREATE POLICY "Users can update own notifications" ON notifications FOR UPDATE TO authenticated
+  USING (user_id = private.get_user_id())
+  WITH CHECK (user_id = private.get_user_id());
+CREATE POLICY "System can insert notifications" ON notifications FOR INSERT TO authenticated
+  WITH CHECK (user_id = private.get_user_id() OR private.get_user_role() IN ('administrator', 'lecturer'));
 
 -- Insert Default Head of Program Signature Data
 INSERT INTO system_settings (setting_key, setting_value)
@@ -218,22 +220,26 @@ CREATE INDEX idx_questions_category ON question_banks(category_id);
 CREATE INDEX idx_feedbacks_user ON user_feedbacks(user_id);
 
 -- ============================================
--- HELPER FUNCTIONS
+-- HELPER FUNCTIONS (private schema, non-exposed to PostgREST RPC)
 -- ============================================
-CREATE OR REPLACE FUNCTION get_user_role()
-RETURNS TEXT AS $$
-  SELECT role FROM users WHERE auth_id = auth.uid();
-$$ LANGUAGE sql SECURITY DEFINER;
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA private TO authenticated;
 
-CREATE OR REPLACE FUNCTION get_user_account_status()
+CREATE OR REPLACE FUNCTION private.get_user_role()
 RETURNS TEXT AS $$
-  SELECT account_status FROM users WHERE auth_id = auth.uid() LIMIT 1;
+  SELECT role FROM public.users WHERE auth_id = auth.uid() LIMIT 1;
 $$ LANGUAGE sql SECURITY DEFINER SET search_path = public STABLE;
 
-CREATE OR REPLACE FUNCTION get_user_id()
+CREATE OR REPLACE FUNCTION private.get_user_account_status()
+RETURNS TEXT AS $$
+  SELECT account_status FROM public.users WHERE auth_id = auth.uid() LIMIT 1;
+$$ LANGUAGE sql SECURITY DEFINER SET search_path = public STABLE;
+
+CREATE OR REPLACE FUNCTION private.get_user_id()
 RETURNS UUID AS $$
-  SELECT id FROM users WHERE auth_id = auth.uid();
-$$ LANGUAGE sql SECURITY DEFINER;
+  SELECT id FROM public.users WHERE auth_id = auth.uid() LIMIT 1;
+$$ LANGUAGE sql SECURITY DEFINER SET search_path = public STABLE;
 
 -- ============================================
 -- ROW LEVEL SECURITY
@@ -251,102 +257,102 @@ ALTER TABLE scoring_criteria ENABLE ROW LEVEL SECURITY;
 
 -- users
 CREATE POLICY "Users view own or staff views all" ON users
-  FOR SELECT USING (auth_id = auth.uid() OR get_user_role() IN ('administrator', 'lecturer', 'dean'));
+  FOR SELECT TO authenticated USING (auth_id = auth.uid() OR private.get_user_role() IN ('administrator', 'lecturer', 'dean'));
 CREATE POLICY "Users update own" ON users
-  FOR UPDATE USING (auth_id = auth.uid() OR get_user_role() = 'administrator')
+  FOR UPDATE TO authenticated USING (auth_id = auth.uid() OR private.get_user_role() = 'administrator')
   WITH CHECK (
-    get_user_role() = 'administrator'
-    OR (auth_id = auth.uid() AND role = get_user_role() AND account_status = get_user_account_status())
+    private.get_user_role() = 'administrator'
+    OR (auth_id = auth.uid() AND role = private.get_user_role() AND account_status = private.get_user_account_status())
   );
 CREATE POLICY "Users insert own" ON users
-  FOR INSERT WITH CHECK (
+  FOR INSERT TO authenticated WITH CHECK (
     auth_id = auth.uid() AND role = 'student' AND COALESCE(account_status, 'pending') = 'pending'
   );
 
 -- student_profiles
 CREATE POLICY "Profile select" ON student_profiles
-  FOR SELECT USING (user_id = get_user_id() OR get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR SELECT TO authenticated USING (user_id = private.get_user_id() OR private.get_user_role() IN ('administrator', 'lecturer', 'dean'));
 CREATE POLICY "Profile insert" ON student_profiles
-  FOR INSERT WITH CHECK (user_id = get_user_id());
+  FOR INSERT TO authenticated WITH CHECK (user_id = private.get_user_id());
 CREATE POLICY "Profile update" ON student_profiles
-  FOR UPDATE USING (user_id = get_user_id());
+  FOR UPDATE TO authenticated USING (user_id = private.get_user_id()) WITH CHECK (user_id = private.get_user_id());
 
 -- interview_sessions
 CREATE POLICY "Session select" ON interview_sessions
-  FOR SELECT USING (user_id = get_user_id() OR get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR SELECT TO authenticated USING (user_id = private.get_user_id() OR private.get_user_role() IN ('administrator', 'lecturer', 'dean'));
 CREATE POLICY "Session insert" ON interview_sessions
-  FOR INSERT WITH CHECK (user_id = get_user_id());
+  FOR INSERT TO authenticated WITH CHECK (user_id = private.get_user_id());
 CREATE POLICY "Session update" ON interview_sessions
-  FOR UPDATE
-  USING (user_id = get_user_id() OR get_user_role() IN ('administrator', 'lecturer'))
-  WITH CHECK (user_id = get_user_id() OR get_user_role() IN ('administrator', 'lecturer'));
+  FOR UPDATE TO authenticated
+  USING (user_id = private.get_user_id() OR private.get_user_role() IN ('administrator', 'lecturer'))
+  WITH CHECK (user_id = private.get_user_id() OR private.get_user_role() IN ('administrator', 'lecturer'));
 
 -- reference data
 CREATE POLICY "Read categories" ON interview_categories FOR SELECT USING (true);
 CREATE POLICY "Manage categories" ON interview_categories
-  FOR INSERT WITH CHECK (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR INSERT TO authenticated WITH CHECK (private.get_user_role() IN ('administrator', 'lecturer'));
 CREATE POLICY "Update categories" ON interview_categories
-  FOR UPDATE USING (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR UPDATE TO authenticated USING (private.get_user_role() IN ('administrator', 'lecturer')) WITH CHECK (private.get_user_role() IN ('administrator', 'lecturer'));
 CREATE POLICY "Delete categories" ON interview_categories
-  FOR DELETE USING (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR DELETE TO authenticated USING (private.get_user_role() = 'administrator');
 
 CREATE POLICY "Read questions" ON question_banks FOR SELECT USING (true);
 CREATE POLICY "Manage questions" ON question_banks
-  FOR INSERT WITH CHECK (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR INSERT TO authenticated WITH CHECK (private.get_user_role() IN ('administrator', 'lecturer'));
 CREATE POLICY "Update questions" ON question_banks
-  FOR UPDATE USING (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR UPDATE TO authenticated USING (private.get_user_role() IN ('administrator', 'lecturer')) WITH CHECK (private.get_user_role() IN ('administrator', 'lecturer'));
 CREATE POLICY "Delete questions" ON question_banks
-  FOR DELETE USING (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR DELETE TO authenticated USING (private.get_user_role() IN ('administrator', 'lecturer'));
 
 CREATE POLICY "Read criteria" ON scoring_criteria FOR SELECT USING (true);
 CREATE POLICY "Manage criteria" ON scoring_criteria
-  FOR INSERT WITH CHECK (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR INSERT TO authenticated WITH CHECK (private.get_user_role() = 'administrator');
 CREATE POLICY "Update criteria" ON scoring_criteria
-  FOR UPDATE USING (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR UPDATE TO authenticated USING (private.get_user_role() = 'administrator') WITH CHECK (private.get_user_role() = 'administrator');
 CREATE POLICY "Delete criteria" ON scoring_criteria
-  FOR DELETE USING (get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR DELETE TO authenticated USING (private.get_user_role() = 'administrator');
 
 -- conversation_logs
 CREATE POLICY "Read own logs" ON conversation_logs
-  FOR SELECT USING (
-    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('administrator', 'lecturer')
+  FOR SELECT TO authenticated USING (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = private.get_user_id())
+    OR private.get_user_role() IN ('administrator', 'lecturer', 'dean')
   );
 CREATE POLICY "Insert logs" ON conversation_logs
-  FOR INSERT WITH CHECK (
-    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('administrator', 'lecturer')
+  FOR INSERT TO authenticated WITH CHECK (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = private.get_user_id())
+    OR private.get_user_role() IN ('administrator', 'lecturer')
   );
 
 -- analysis_results
 CREATE POLICY "Read own analysis" ON analysis_results
-  FOR SELECT USING (
-    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('administrator', 'lecturer')
+  FOR SELECT TO authenticated USING (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = private.get_user_id())
+    OR private.get_user_role() IN ('administrator', 'lecturer', 'dean')
   );
 CREATE POLICY "Insert analysis" ON analysis_results
-  FOR INSERT WITH CHECK (
-    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('administrator', 'lecturer')
+  FOR INSERT TO authenticated WITH CHECK (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = private.get_user_id())
+    OR private.get_user_role() IN ('administrator', 'lecturer')
   );
 
 -- ai_recommendations
 CREATE POLICY "Read own recs" ON ai_recommendations
-  FOR SELECT USING (
-    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('administrator', 'lecturer')
+  FOR SELECT TO authenticated USING (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = private.get_user_id())
+    OR private.get_user_role() IN ('administrator', 'lecturer', 'dean')
   );
 CREATE POLICY "Insert recs" ON ai_recommendations
-  FOR INSERT WITH CHECK (
-    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('administrator', 'lecturer')
+  FOR INSERT TO authenticated WITH CHECK (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = private.get_user_id())
+    OR private.get_user_role() IN ('administrator', 'lecturer')
   );
 
 -- user_feedbacks
 CREATE POLICY "Read own feedback" ON user_feedbacks
-  FOR SELECT USING (user_id = get_user_id() OR get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR SELECT TO authenticated USING (user_id = private.get_user_id() OR private.get_user_role() IN ('administrator', 'lecturer', 'dean'));
 CREATE POLICY "Insert own feedback" ON user_feedbacks
-  FOR INSERT WITH CHECK (user_id = get_user_id());
+  FOR INSERT TO authenticated WITH CHECK (user_id = private.get_user_id());
 
 -- ============================================
 -- STORAGE BUCKET
@@ -355,6 +361,4 @@ INSERT INTO storage.buckets (id, name, public) VALUES ('cv', 'cv', true)
 ON CONFLICT (id) DO NOTHING;
 
 CREATE POLICY "Authenticated upload cv" ON storage.objects
-  FOR INSERT WITH CHECK (bucket_id = 'cv' AND auth.role() = 'authenticated');
-CREATE POLICY "Public read cv" ON storage.objects
-  FOR SELECT USING (bucket_id = 'cv');
+  FOR INSERT TO authenticated WITH CHECK (bucket_id = 'cv' AND (storage.foldername(name))[1] = auth.uid()::text);
