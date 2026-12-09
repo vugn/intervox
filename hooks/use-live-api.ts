@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
+import { supabase } from "@/lib/supabase";
 import {
   AudioQueue,
   base64ToFloat32Array,
@@ -19,10 +20,6 @@ export function useLiveAPI({
   inputDeviceId?: string;
   outputDeviceId?: string;
 }) {
-  const liveModel =
-    process.env.NEXT_PUBLIC_GEMINI_LIVE_MODEL ||
-    "gemini-2.5-flash-native-audio-preview-12-2025";
-
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -268,14 +265,45 @@ export function useLiveAPI({
       const sessionId = currentSessionIdRef.current + 1;
       currentSessionIdRef.current = sessionId;
       isSessionActiveRef.current = false;
-      const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-      if (!apiKey) {
+      const {
+        data: { session: authSession },
+      } = await supabase.auth.getSession();
+      if (!authSession?.access_token) {
         throw new Error(
-          "Gemini API key is missing. Set NEXT_PUBLIC_GEMINI_API_KEY in .env/.env.local then restart dev server.",
+          "Sesi login tidak ditemukan. Silakan login kembali.",
         );
       }
 
-      const ai = new GoogleGenAI({ apiKey });
+      const tokenRes = await fetch("/api/gemini/live-token", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authSession.access_token}`,
+        },
+        body: JSON.stringify({
+          voiceName,
+          language,
+          systemInstruction,
+        }),
+      });
+
+      const tokenPayload = await tokenRes.json().catch(() => ({}));
+      if (!tokenRes.ok || !tokenPayload?.token || !tokenPayload?.model) {
+        throw new Error(
+          tokenPayload?.error || "Gagal membuat token sesi AI Live.",
+        );
+      }
+
+      if (currentSessionIdRef.current !== sessionId) {
+        isConnectingRef.current = false;
+        setIsConnecting(false);
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey: tokenPayload.token,
+        httpOptions: { apiVersion: "v1alpha" },
+      });
       audioQueueRef.current = new AudioQueue(24000, outputDeviceIdRef.current);
 
       const languageMap: Record<string, string> = {
@@ -287,7 +315,7 @@ export function useLiveAPI({
       const langCode = languageMap[language] || "en-US";
 
       const sessionPromise = ai.live.connect({
-        model: liveModel,
+        model: tokenPayload.model,
         config: {
           responseModalities: [Modality.AUDIO],
           speechConfig: {
@@ -295,9 +323,7 @@ export function useLiveAPI({
             languageCode: langCode,
           },
           systemInstruction,
-          // @ts-ignore
           outputAudioTranscription: {},
-          // @ts-ignore
           inputAudioTranscription: {},
         },
         callbacks: {
@@ -472,7 +498,7 @@ export function useLiveAPI({
               const reasonText = closeReason ? ` (${closeReason})` : "";
               const modelHint =
                 closeCode === 1008
-                  ? " Check NEXT_PUBLIC_GEMINI_LIVE_MODEL and ensure the model supports realtime bidiGenerateContent."
+                  ? " Check GEMINI_LIVE_MODEL and ensure the model supports realtime bidiGenerateContent."
                   : "";
               setError(
                 `Live connection closed [${closeCode}]${reasonText}${modelHint}`,
@@ -492,7 +518,6 @@ export function useLiveAPI({
     systemInstruction,
     voiceName,
     language,
-    liveModel,
     disconnect,
     cleanupAudio,
     startInputCapture,

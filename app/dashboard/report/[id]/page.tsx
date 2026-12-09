@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
 import { getSessionById, updateSession } from '@/lib/data-service';
+import { SCORE_DIMENSIONS } from '@/lib/report-templates';
 import Link from 'next/link';
 import { ArrowLeft, Download, FileText, CheckCircle, AlertTriangle, RefreshCw, Loader2, BarChart2, Activity, ShieldCheck } from 'lucide-react';
 import * as motion from 'motion/react-client';
@@ -20,6 +21,7 @@ export default function ReportPage() {
   // Verification State
   const [expertFeedback, setExpertFeedback] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const [expertScores, setExpertScores] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const fetchSession = async () => {
@@ -34,6 +36,8 @@ export default function ReportPage() {
         if (sessionData) {
           setSession({ ...sessionData, id: (sessionData as any).id || id });
           setExpertFeedback((sessionData as any).expertFeedback || '');
+          const saved = (sessionData as any).expertScores || {};
+          setExpertScores(Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, String(v)])));
         } else {
           console.error("Session not found");
           router.push('/dashboard');
@@ -49,16 +53,28 @@ export default function ReportPage() {
   }, [user, id, router, authLoading]);
 
   const handleVerify = async () => {
-    if (!session || !userData?.id) return;
+    const reviewerId = userData?.id || userData?.uid || user?.id;
+    if (!session || !reviewerId) return;
+    // Nilai dosen wajib lengkap (0–100) agar bisa dibandingkan dengan skor sistem.
+    const parsed: Record<string, number> = {};
+    for (const { key, label } of SCORE_DIMENSIONS) {
+      const n = Number(expertScores[key]);
+      if (expertScores[key] === undefined || expertScores[key] === '' || !Number.isFinite(n) || n < 0 || n > 100) {
+        alert(`Nilai dosen untuk ${label} wajib diisi dengan angka 0–100.`);
+        return;
+      }
+      parsed[key] = n;
+    }
     setVerifying(true);
     try {
       await updateSession(session.id, {
         status: 'completed',
         isVerifiedByExpert: true,
         expertFeedback: expertFeedback,
-        expertId: userData.id
+        expertScores: parsed,
+        expertId: reviewerId
       });
-      setSession({ ...session, status: 'completed', isVerifiedByExpert: true, expertFeedback });
+      setSession({ ...session, status: 'completed', isVerifiedByExpert: true, expertFeedback, expertScores: parsed });
       alert("Laporan berhasil divalidasi dan disetujui!");
     } catch (e) {
       console.error(e);
@@ -91,7 +107,8 @@ export default function ReportPage() {
   }
 
   const analysis = session.analysis;
-  const isLecturerOrAdmin = userData?.role === 'lecturer' || userData?.role === 'administrator' || userData?.role === 'head_of_program' || userData?.role === 'dean';
+  const canViewPendingVerification = ['lecturer', 'administrator', 'dean'].includes(userData?.role);
+  const canVerifyExpert = ['lecturer', 'administrator'].includes(userData?.role);
 
   const handleRunAnalysis = async () => {
     if (!session.transcript || session.transcript.length < 2) {
@@ -133,7 +150,7 @@ export default function ReportPage() {
   };
 
   // Block student if pending verification
-  if (session.status === 'pending-verification' && !isLecturerOrAdmin) {
+  if (session.status === 'pending-verification' && !canViewPendingVerification) {
     return (
       <div className="container mx-auto px-4 py-8 max-w-2xl">
         <Link href="/dashboard" className="inline-flex items-center text-sm font-medium text-slate-500 hover:text-slate-900 transition-colors mb-4">
@@ -145,7 +162,7 @@ export default function ReportPage() {
              <AlertTriangle className="w-8 h-8 text-amber-500" />
           </div>
           <h2 className="text-xl font-bold text-slate-900 mb-2">Menunggu Validasi Pakar</h2>
-          <p className="text-slate-600 mb-6">Laporan evaluasi AI sudah selesai, namun sedang **menunggu proses validasi manual** dari Dosen Pembimbing atau HRD sebelum dapat Anda lihat.</p>
+          <p className="text-slate-600 mb-6">Laporan evaluasi AI sudah selesai, namun sedang <strong>menunggu proses validasi manual</strong> dari Dosen Pembimbing atau HRD sebelum dapat Anda lihat.</p>
           <p className="text-sm text-slate-400">Silakan cek kembali secara berkala.</p>
         </div>
       </div>
@@ -203,7 +220,10 @@ export default function ReportPage() {
     );
   }
 
-  const overallScore = session.score || Math.round((analysis.scores.communication + analysis.scores.technical + analysis.scores.problemSolving + analysis.scores.cultureFit) / 4);
+  const scoreVals = SCORE_DIMENSIONS
+    .map(({ key }) => analysis.scores?.[key])
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const overallScore = session.score || (scoreVals.length ? Math.round(scoreVals.reduce((a, b) => a + b, 0) / scoreVals.length) : 0);
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-5xl">
@@ -232,8 +252,8 @@ export default function ReportPage() {
             <button
               onClick={() => {
                 const csvContent = "data:text/csv;charset=utf-8,"
-                  + "Role,Date,Language,Overall Score,Communication,Technical,Problem Solving,Culture Fit\n"
-                  + `"${session.jobRole}","${new Date(session.createdAt).toLocaleDateString()}","${session.language}",${overallScore},${analysis.scores.communication},${analysis.scores.technical},${analysis.scores.problemSolving},${analysis.scores.cultureFit}`;
+                  + "Role,Date,Language,Overall Score,Communication,Technical,Problem Solving,Culture Fit,Expression\n"
+                  + `"${session.jobRole}","${new Date(session.createdAt).toLocaleDateString()}","${session.language}",${overallScore},${analysis.scores.communication},${analysis.scores.technical},${analysis.scores.problemSolving},${analysis.scores.cultureFit},${analysis.scores.expression ?? ''}`;
                 const encodedUri = encodeURI(csvContent);
                 const link = document.createElement("a");
                 link.setAttribute("href", encodedUri);
@@ -247,14 +267,16 @@ export default function ReportPage() {
               <Download className="w-4 h-4" />
               CSV
             </button>
-            <button
-              onClick={handleRunAnalysis}
-              disabled={isAnalyzing}
-              className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg font-medium hover:bg-slate-50 transition-colors shadow-sm flex items-center gap-2 disabled:opacity-50"
-            >
-              {isAnalyzing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              {isAnalyzing ? 'Analyzing...' : 'Re-analyze'}
-            </button>
+            {(canVerifyExpert || !session.isVerifiedByExpert) && (
+              <button
+                onClick={handleRunAnalysis}
+                disabled={isAnalyzing}
+                className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg font-medium hover:bg-slate-50 transition-colors shadow-sm flex items-center gap-2 disabled:opacity-50"
+              >
+                {isAnalyzing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                {isAnalyzing ? 'Analyzing...' : 'Re-analyze'}
+              </button>
+            )}
             <button
               onClick={() => window.print()}
               className="bg-indigo-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-sm flex items-center gap-2"
@@ -267,7 +289,7 @@ export default function ReportPage() {
       </div>
       
       {/* LECTURER VERIFICATION PANEL */}
-      {isLecturerOrAdmin && !session.isVerifiedByExpert && (
+      {canVerifyExpert && !session.isVerifiedByExpert && (
          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 mb-8 shadow-sm">
            <h3 className="text-amber-900 font-bold flex items-center gap-2 mb-3">
              <ShieldCheck className="w-5 h-5" />
@@ -277,6 +299,25 @@ export default function ReportPage() {
              AI telah melakukan evaluasi pada sesi ini. Silakan review hasil evaluasi Metode STAR dan Skor di bawah ini. Anda dapat memberikan catatan tambahan sebelum menerbitkan laporan ini ke mahasiswa.
            </p>
            <div className="space-y-4">
+             <div>
+               <p className="block text-sm font-semibold text-amber-900 mb-2">Nilai Dosen per Dimensi (0–100)</p>
+               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                 {SCORE_DIMENSIONS.map(({ key, label }) => (
+                   <label key={key} className="text-xs font-medium text-amber-900">
+                     {label}
+                     <input
+                       type="number"
+                       min={0}
+                       max={100}
+                       required
+                       value={expertScores[key] ?? ''}
+                       onChange={e => setExpertScores({ ...expertScores, [key]: e.target.value })}
+                       className="mt-1 w-full bg-white border border-amber-300 rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                     />
+                   </label>
+                 ))}
+               </div>
+             </div>
              <div>
                <label className="block text-sm font-semibold text-amber-900 mb-1">Catatan Tambahan Pakar / Dosen (Opsional)</label>
                <textarea 
@@ -305,6 +346,45 @@ export default function ReportPage() {
              Catatan Validasi Dosen/Pakar
            </h3>
            <p className="text-emerald-800 text-sm whitespace-pre-wrap">{session.expertFeedback}</p>
+        </div>
+      )}
+
+      {session.expertScores && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 mb-8 shadow-sm print:break-inside-avoid">
+          <h3 className="text-slate-900 font-bold mb-3">Perbandingan Skor Sistem dan Dosen</h3>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-slate-500 border-b border-slate-200">
+                <th className="py-2">Dimensi</th><th>Sistem</th><th>Dosen</th><th>Selisih</th>
+              </tr>
+            </thead>
+            <tbody>
+              {SCORE_DIMENSIONS.map(({ key, label }) => {
+                const sys = Number(analysis.scores?.[key] ?? 0);
+                const dos = Number(session.expertScores[key] ?? 0);
+                return (
+                  <tr key={key} className="border-b border-slate-100">
+                    <td className="py-2 text-slate-700">{label}</td>
+                    <td>{sys}</td><td>{dos}</td><td>{Math.abs(sys - dos)}</td>
+                  </tr>
+                );
+              })}
+              {(() => {
+                const sysAvg = SCORE_DIMENSIONS.reduce((s, { key }) => s + Number(analysis.scores?.[key] ?? 0), 0) / SCORE_DIMENSIONS.length;
+                const dosAvg = SCORE_DIMENSIONS.reduce((s, { key }) => s + Number(session.expertScores?.[key] ?? 0), 0) / SCORE_DIMENSIONS.length;
+                const mae = SCORE_DIMENSIONS.reduce((s, { key }) => s + Math.abs(Number(analysis.scores?.[key] ?? 0) - Number(session.expertScores?.[key] ?? 0)), 0) / SCORE_DIMENSIONS.length;
+                const category = mae <= 10 ? 'Sangat Sesuai' : mae <= 20 ? 'Sesuai' : 'Kurang Sesuai';
+                return (
+                  <tr className="font-semibold text-slate-900 bg-slate-50">
+                    <td className="py-2">Skor Akhir ({category})</td>
+                    <td>{sysAvg.toFixed(2)}</td>
+                    <td>{dosAvg.toFixed(2)}</td>
+                    <td>{mae.toFixed(2)}</td>
+                  </tr>
+                );
+              })()}
+            </tbody>
+          </table>
         </div>
       )}
 

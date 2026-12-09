@@ -18,6 +18,7 @@
 -- Drop policy lama
 DROP POLICY IF EXISTS "Read own feedback" ON user_feedbacks;
 DROP POLICY IF EXISTS "Dean read access to user_feedbacks" ON user_feedbacks;
+DROP POLICY IF EXISTS "Read feedback" ON user_feedbacks;
 
 -- Buat policy baru yang benar
 CREATE POLICY "Read feedback" ON user_feedbacks

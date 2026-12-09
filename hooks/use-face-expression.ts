@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import * as faceapi from '@vladmandic/face-api';
 
 export type ExpressionSummary = {
   dominantExpression: string;
@@ -19,16 +18,40 @@ export function useFaceExpression() {
   const historyRef = useRef<Array<{ timestamp: number, expression: string, probability: number }>>([]);
   const requestRef = useRef<number | null>(null);
   const lastDetectTimeRef = useRef<number>(0);
+  const detectFaceRef = useRef<() => void>(() => {});
+  const faceApiRef = useRef<typeof import('@vladmandic/face-api') | null>(null);
 
-  // Load Models
+  const stopDetection = useCallback(() => {
+    if (requestRef.current) {
+      cancelAnimationFrame(requestRef.current);
+      requestRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.srcObject = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    setIsCameraActive(false);
+  }, []);
+
+  // Load Models (dynamic import in browser so @vladmandic/face-api never runs during SSR)
   useEffect(() => {
+    let cancelled = false;
     const loadModels = async () => {
       try {
+        const faceapi = await import('@vladmandic/face-api');
+        if (cancelled) return;
+        faceApiRef.current = faceapi;
         await Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri('/models'),
           faceapi.nets.faceExpressionNet.loadFromUri('/models')
         ]);
-        setIsModelLoaded(true);
+        if (!cancelled) {
+          setIsModelLoaded(true);
+        }
       } catch (error) {
         console.error("Failed to load face-api models:", error);
       }
@@ -36,12 +59,14 @@ export function useFaceExpression() {
     loadModels();
 
     return () => {
+      cancelled = true;
       stopDetection();
     };
-  }, []);
+  }, [stopDetection]);
 
   const detectFace = useCallback(async () => {
-    if (!videoRef.current || !isModelLoaded) return;
+    const faceapi = faceApiRef.current;
+    if (!videoRef.current || !isModelLoaded || !faceapi) return;
     
     const now = Date.now();
     // Throttle: only detect every 500ms
@@ -74,8 +99,12 @@ export function useFaceExpression() {
     }
     
     // Continue loop
-    requestRef.current = requestAnimationFrame(detectFace);
+    requestRef.current = requestAnimationFrame(() => detectFaceRef.current());
   }, [isModelLoaded]);
+
+  useEffect(() => {
+    detectFaceRef.current = detectFace;
+  }, [detectFace]);
 
   const startDetection = async (stream?: MediaStream) => {
     if (!isModelLoaded) return;
@@ -105,22 +134,6 @@ export function useFaceExpression() {
       console.error("Failed to start face detection:", error);
       return null;
     }
-  };
-
-  const stopDetection = () => {
-    if (requestRef.current) {
-      cancelAnimationFrame(requestRef.current);
-      requestRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.srcObject = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-      streamRef.current = null;
-    }
-    setIsCameraActive(false);
   };
 
   const getExpressionSummary = (): ExpressionSummary => {

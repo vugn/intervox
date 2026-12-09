@@ -34,6 +34,7 @@ CREATE TABLE student_profiles (
   gpa DECIMAL(3,2),
   skills TEXT,
   linkedin_url TEXT,
+  github_url TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -87,7 +88,7 @@ CREATE TABLE interview_sessions (
   personality VARCHAR(30),
   difficulty VARCHAR(20),
   status VARCHAR(20) DEFAULT 'in-progress'
-    CHECK (status IN ('in-progress', 'analyzing', 'completed')),
+    CHECK (status IN ('in-progress', 'pending_analysis', 'analyzing', 'pending-verification', 'completed')),
   score DECIMAL(5,2),
   start_time TIMESTAMPTZ,
   end_time TIMESTAMPTZ,
@@ -95,6 +96,7 @@ CREATE TABLE interview_sessions (
   analysis JSONB,
   self_assessment JSONB,
   expression_data JSONB,
+  expert_scores JSONB,
   candidate_name VARCHAR(100),
   candidate_email VARCHAR(100),
   job_description TEXT,
@@ -195,7 +197,8 @@ CREATE POLICY "Users can read own notifications" ON notifications FOR SELECT
   USING (user_id IN (SELECT id FROM users WHERE auth_id = auth.uid()));
 CREATE POLICY "Users can update own notifications" ON notifications FOR UPDATE
   USING (user_id IN (SELECT id FROM users WHERE auth_id = auth.uid()));
-CREATE POLICY "System can insert notifications" ON notifications FOR INSERT WITH CHECK (true);
+CREATE POLICY "System can insert notifications" ON notifications FOR INSERT
+  WITH CHECK (user_id = get_user_id() OR get_user_role() IN ('administrator', 'lecturer'));
 
 -- Insert Default Head of Program Signature Data
 INSERT INTO system_settings (setting_key, setting_value)
@@ -222,6 +225,11 @@ RETURNS TEXT AS $$
   SELECT role FROM users WHERE auth_id = auth.uid();
 $$ LANGUAGE sql SECURITY DEFINER;
 
+CREATE OR REPLACE FUNCTION get_user_account_status()
+RETURNS TEXT AS $$
+  SELECT account_status FROM users WHERE auth_id = auth.uid() LIMIT 1;
+$$ LANGUAGE sql SECURITY DEFINER SET search_path = public STABLE;
+
 CREATE OR REPLACE FUNCTION get_user_id()
 RETURNS UUID AS $$
   SELECT id FROM users WHERE auth_id = auth.uid();
@@ -243,11 +251,17 @@ ALTER TABLE scoring_criteria ENABLE ROW LEVEL SECURITY;
 
 -- users
 CREATE POLICY "Users view own or staff views all" ON users
-  FOR SELECT USING (auth_id = auth.uid() OR get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR SELECT USING (auth_id = auth.uid() OR get_user_role() IN ('administrator', 'lecturer', 'dean'));
 CREATE POLICY "Users update own" ON users
-  FOR UPDATE USING (auth_id = auth.uid() OR get_user_role() = 'head_of_program');
+  FOR UPDATE USING (auth_id = auth.uid() OR get_user_role() = 'administrator')
+  WITH CHECK (
+    get_user_role() = 'administrator'
+    OR (auth_id = auth.uid() AND role = get_user_role() AND account_status = get_user_account_status())
+  );
 CREATE POLICY "Users insert own" ON users
-  FOR INSERT WITH CHECK (auth_id = auth.uid());
+  FOR INSERT WITH CHECK (
+    auth_id = auth.uid() AND role = 'student' AND COALESCE(account_status, 'pending') = 'pending'
+  );
 
 -- student_profiles
 CREATE POLICY "Profile select" ON student_profiles
@@ -263,7 +277,9 @@ CREATE POLICY "Session select" ON interview_sessions
 CREATE POLICY "Session insert" ON interview_sessions
   FOR INSERT WITH CHECK (user_id = get_user_id());
 CREATE POLICY "Session update" ON interview_sessions
-  FOR UPDATE USING (user_id = get_user_id() OR get_user_role() IN ('lecturer', 'head_of_program'));
+  FOR UPDATE
+  USING (user_id = get_user_id() OR get_user_role() IN ('administrator', 'lecturer'))
+  WITH CHECK (user_id = get_user_id() OR get_user_role() IN ('administrator', 'lecturer'));
 
 -- reference data
 CREATE POLICY "Read categories" ON interview_categories FOR SELECT USING (true);
@@ -294,25 +310,37 @@ CREATE POLICY "Delete criteria" ON scoring_criteria
 CREATE POLICY "Read own logs" ON conversation_logs
   FOR SELECT USING (
     session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('lecturer', 'head_of_program')
+    OR get_user_role() IN ('administrator', 'lecturer')
   );
-CREATE POLICY "Insert logs" ON conversation_logs FOR INSERT WITH CHECK (true);
+CREATE POLICY "Insert logs" ON conversation_logs
+  FOR INSERT WITH CHECK (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
+    OR get_user_role() IN ('administrator', 'lecturer')
+  );
 
 -- analysis_results
 CREATE POLICY "Read own analysis" ON analysis_results
   FOR SELECT USING (
     session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('lecturer', 'head_of_program')
+    OR get_user_role() IN ('administrator', 'lecturer')
   );
-CREATE POLICY "Insert analysis" ON analysis_results FOR INSERT WITH CHECK (true);
+CREATE POLICY "Insert analysis" ON analysis_results
+  FOR INSERT WITH CHECK (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
+    OR get_user_role() IN ('administrator', 'lecturer')
+  );
 
 -- ai_recommendations
 CREATE POLICY "Read own recs" ON ai_recommendations
   FOR SELECT USING (
     session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
-    OR get_user_role() IN ('lecturer', 'head_of_program')
+    OR get_user_role() IN ('administrator', 'lecturer')
   );
-CREATE POLICY "Insert recs" ON ai_recommendations FOR INSERT WITH CHECK (true);
+CREATE POLICY "Insert recs" ON ai_recommendations
+  FOR INSERT WITH CHECK (
+    session_id IN (SELECT id FROM interview_sessions WHERE user_id = get_user_id())
+    OR get_user_role() IN ('administrator', 'lecturer')
+  );
 
 -- user_feedbacks
 CREATE POLICY "Read own feedback" ON user_feedbacks

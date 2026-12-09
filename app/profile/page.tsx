@@ -22,6 +22,7 @@ export default function ProfilePage() {
         graduationYear: '',
         targetIndustry: '',
         linkedinUrl: '',
+        githubUrl: '',
         bio: '',
     });
     const [isSaving, setIsSaving] = useState(false);
@@ -47,6 +48,7 @@ export default function ProfilePage() {
                 graduationYear: userData.graduationYear || '',
                 targetIndustry: userData.targetIndustry || '',
                 linkedinUrl: userData.linkedinUrl || '',
+                githubUrl: userData.githubUrl || '',
                 bio: userData.bio || '',
             });
         }
@@ -125,6 +127,7 @@ export default function ProfilePage() {
                 graduationYear: formData.graduationYear,
                 targetIndustry: formData.targetIndustry,
                 linkedinUrl: formData.linkedinUrl,
+                githubUrl: formData.githubUrl,
                 bio: formData.bio,
                 ...(cvPath ? { cvPath } : {}),
                 updatedAt: new Date().toISOString(),
@@ -236,6 +239,10 @@ export default function ProfilePage() {
                                 <div className="space-y-1.5">
                                     <label className="block text-sm font-medium text-slate-700">LinkedIn URL</label>
                                     <input type="url" value={formData.linkedinUrl} onChange={e => setFormData({ ...formData, linkedinUrl: e.target.value })} className={inputClass} placeholder="https://linkedin.com/in/..." />
+                                </div>
+                                 <div className="space-y-1.5">
+                                    <label className="block text-sm font-medium text-slate-700">GitHub URL</label>
+                                    <input type="url" value={formData.githubUrl} onChange={e => setFormData({ ...formData, githubUrl: e.target.value })} className={inputClass} placeholder="https://github.com/..." />
                                 </div>
                             </div>
                         </section>

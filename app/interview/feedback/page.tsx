@@ -51,9 +51,15 @@ function FeedbackContent() {
         wouldUseAgain: '',
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [ratingError, setRatingError] = useState('');
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        setRatingError('');
+        if (formData.platformRating < 1) {
+            setRatingError('Mohon berikan rating platform (1–5 bintang) sebelum melanjutkan.');
+            return;
+        }
         setIsSubmitting(true);
 
         if (sessionId && user) {
@@ -193,6 +199,12 @@ function FeedbackContent() {
                                 </div>
                             </div>
                         </section>
+
+                        {ratingError && (
+                            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
+                                {ratingError}
+                            </div>
+                        )}
 
                         <button
                             type="submit"

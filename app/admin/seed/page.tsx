@@ -8,11 +8,9 @@ import {
     createQuestion,
     createScoringCriteria,
     seedSessions,
-    upsertUser,
 } from '@/lib/data-service';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Database, ArrowLeft, Loader2, CheckCircle, AlertTriangle } from 'lucide-react';
+import { Database, ArrowLeft, Loader2, CheckCircle, AlertTriangle, AlertCircle } from 'lucide-react';
 
 const SAMPLE_SESSIONS = [
     {
@@ -241,26 +239,18 @@ const SAMPLE_LECTURERS = [
 ];
 
 export default function SeedPage() {
-    const { user, loading } = useAuth();
-    const router = useRouter();
+    const { user, userData, loading } = useAuth();
     const [status, setStatus] = useState<'idle' | 'seeding' | 'done' | 'error'>('idle');
     const [seededCount, setSeededCount] = useState(0);
     const [error, setError] = useState('');
 
     const handleSeed = async () => {
-        if (!user) return;
+        if (!user || userData?.role !== 'administrator') return;
         setStatus('seeding');
         setError('');
         setSeededCount(0);
 
         try {
-            await upsertUser(user.id, {
-                email: user.email,
-                displayName: user.user_metadata?.full_name || 'Admin Seeder',
-                role: 'administrator',
-                updatedAt: new Date().toISOString(),
-            });
-
             const seededCategoryMap = new Map<string, string>();
 
             for (const category of SAMPLE_CATEGORIES) {
@@ -330,6 +320,18 @@ export default function SeedPage() {
                     <Link href="/auth" className="bg-indigo-600 text-white px-6 py-3 rounded-xl font-medium hover:bg-indigo-700 transition-colors inline-block">
                         Login
                     </Link>
+                </div>
+            </div>
+        );
+    }
+
+    if (userData?.role !== 'administrator') {
+        return (
+            <div className="flex-1 flex items-center justify-center p-8">
+                <div className="bg-red-50 text-red-600 p-6 rounded-2xl flex flex-col items-center max-w-sm text-center">
+                    <AlertCircle className="w-12 h-12 mb-4" />
+                    <h2 className="font-bold text-lg mb-2">Akses Ditolak</h2>
+                    <p className="text-sm">Anda tidak memiliki izin untuk mengakses halaman ini.</p>
                 </div>
             </div>
         );

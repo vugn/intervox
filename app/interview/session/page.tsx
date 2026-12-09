@@ -23,8 +23,8 @@ function InterviewSessionContent() {
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [questionBankGuide, setQuestionBankGuide] = useState('');
   const [scoringGuide, setScoringGuide] = useState('');
-  const [inputDeviceId, setInputDeviceId] = useState('');
-  const [outputDeviceId, setOutputDeviceId] = useState('');
+  const [selectedInputDeviceId, setSelectedInputDeviceId] = useState<string | null>(null);
+  const [selectedOutputDeviceId, setSelectedOutputDeviceId] = useState<string | null>(null);
   const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoScrollRef = useRef(true);
   const hasStartedGreeting = useRef(false);
@@ -49,6 +49,8 @@ function InterviewSessionContent() {
   const moduleCategoryId = searchParams.get('moduleCategoryId') || '';
   const inputDeviceParam = searchParams.get('inputDeviceId') || '';
   const outputDeviceParam = searchParams.get('outputDeviceId') || '';
+  const inputDeviceId = selectedInputDeviceId ?? inputDeviceParam;
+  const outputDeviceId = selectedOutputDeviceId ?? outputDeviceParam;
 
   const systemInstruction = `**Persona:**
 You are Intervox, an expert technical interviewer conducting an interview for the position of "${role}".
@@ -100,11 +102,6 @@ You must speak with a standard ${language} accent.
   });
 
   useEffect(() => {
-    setInputDeviceId(inputDeviceParam);
-    setOutputDeviceId(outputDeviceParam);
-  }, [inputDeviceParam, outputDeviceParam]);
-
-  useEffect(() => {
     const loadInterviewGuides = async () => {
       try {
         if (moduleCategoryId) {
@@ -140,8 +137,8 @@ You must speak with a standard ${language} accent.
         const outputs = devices.filter((d) => d.kind === 'audiooutput');
         setAudioInputs(inputs);
         setAudioOutputs(outputs);
-        if (!inputDeviceParam && inputs[0]?.deviceId) setInputDeviceId(inputs[0].deviceId);
-        if (!outputDeviceParam && outputs[0]?.deviceId) setOutputDeviceId(outputs[0].deviceId);
+        if (!inputDeviceParam && inputs[0]?.deviceId) setSelectedInputDeviceId(inputs[0].deviceId);
+        if (!outputDeviceParam && outputs[0]?.deviceId) setSelectedOutputDeviceId(outputs[0].deviceId);
       } catch {
         // ignore
       }
@@ -312,7 +309,7 @@ You must speak with a standard ${language} accent.
               value={inputDeviceId}
               onChange={async (e) => {
                 const value = e.target.value;
-                setInputDeviceId(value);
+                setSelectedInputDeviceId(value);
                 await changeInputDevice(value);
               }}
               className="w-full bg-slate-800 border border-slate-700 text-slate-100 px-3 py-2 rounded-lg text-sm"
@@ -330,7 +327,7 @@ You must speak with a standard ${language} accent.
               value={outputDeviceId}
               onChange={async (e) => {
                 const value = e.target.value;
-                setOutputDeviceId(value);
+                setSelectedOutputDeviceId(value);
                 await changeOutputDevice(value);
               }}
               className="w-full bg-slate-800 border border-slate-700 text-slate-100 px-3 py-2 rounded-lg text-sm"

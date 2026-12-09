@@ -56,7 +56,7 @@ INSERT INTO interview_sessions (
   status, score, candidate_name, candidate_email, education, years_experience,
   job_description, focus_areas, start_time, end_time,
   transcript, analysis, star_analysis, expression_data, self_assessment,
-  is_verified_by_expert, created_at, updated_at
+  is_verified_by_expert, expert_scores, created_at, updated_at
 )
 VALUES
 -- ── Sesi 1 (paling lama, skor terendah) ───────────────────────────────────────
@@ -78,7 +78,7 @@ VALUES
     {"role": "user", "text": "Biasanya saya pakai pagination. Mungkin bisa juga dengan virtual scrolling, tapi saya belum pernah menerapkannya langsung."}
   ]'::jsonb,
   '{
-    "scores": {"communication": 72, "technical": 66, "problemSolving": 64, "cultureFit": 70},
+    "scores": {"communication": 72, "technical": 66, "problemSolving": 64, "cultureFit": 70, "expression": 54},
     "strengths": ["Penjelasan konsep dasar React sudah tepat", "Bersedia mengakui keterbatasan pengalaman secara jujur"],
     "weaknesses": ["Jawaban optimasi masih terlalu umum dan tanpa contoh nyata", "Belum menyertakan angka atau hasil terukur dari pengalaman proyek"],
     "overallFeedback": "Pemahaman dasar sudah ada, namun jawaban perlu diperkuat dengan pengalaman konkret dan hasil yang terukur.",
@@ -92,7 +92,8 @@ VALUES
   }'::jsonb,
   '{"dominantExpression": "fearful", "confidenceScore": 54, "nervousnessIndicator": 71, "totalFramesAnalyzed": 2160, "expressionDistribution": {"neutral": 41, "fearful": 33, "happy": 12, "sad": 9, "surprised": 5}}'::jsonb,
   '{"selfScore": 2, "confidenceLevel": "Sangat Gugup", "difficultyRating": 4, "whatWentWell": "Saya bisa menjawab pertanyaan konsep dasar dengan lancar.", "whatToImprove": "Saya perlu menyiapkan contoh proyek yang lebih spesifik.", "platformRating": 4, "platformFeedback": "Simulasinya terasa mirip wawancara sungguhan.", "wouldUseAgain": "Ya, pasti!", "submittedAt": "2026-07-12T09:20:00.000Z"}'::jsonb,
-  FALSE,
+  TRUE,
+  '{"communication": 75, "technical": 68, "problemSolving": 69, "cultureFit": 75, "expression": 67}'::jsonb,
   NOW() - INTERVAL '28 days', NOW() - INTERVAL '28 days'
 ),
 -- ── Sesi 2 ────────────────────────────────────────────────────────────────────
@@ -114,7 +115,7 @@ VALUES
     {"role": "user", "text": "Dia mulai menyelesaikan bagiannya tepat waktu dan proyek kami akhirnya selesai sesuai jadwal presentasi."}
   ]'::jsonb,
   '{
-    "scores": {"communication": 79, "technical": 68, "problemSolving": 74, "cultureFit": 78},
+    "scores": {"communication": 79, "technical": 68, "problemSolving": 74, "cultureFit": 78, "expression": 66},
     "strengths": ["Menyampaikan cerita dengan alur yang mudah diikuti", "Menunjukkan inisiatif menyelesaikan konflik secara langsung"],
     "weaknesses": ["Bagian hasil belum disertai ukuran keberhasilan yang jelas", "Belum menjelaskan pelajaran yang diambil dari situasi tersebut"],
     "overallFeedback": "Kemampuan komunikasi interpersonal cukup baik, tinggal melengkapi bagian hasil dengan data pendukung.",
@@ -128,7 +129,8 @@ VALUES
   }'::jsonb,
   '{"dominantExpression": "neutral", "confidenceScore": 66, "nervousnessIndicator": 52, "totalFramesAnalyzed": 2760, "expressionDistribution": {"neutral": 58, "happy": 19, "fearful": 14, "sad": 6, "surprised": 3}}'::jsonb,
   '{"selfScore": 3, "confidenceLevel": "Agak Gugup", "difficultyRating": 3, "whatWentWell": "Cerita pengalaman tim saya tersampaikan dengan runtut.", "whatToImprove": "Saya harus belajar menutup jawaban dengan hasil yang terukur.", "platformRating": 5, "platformFeedback": "Pertanyaan lanjutannya terasa natural.", "wouldUseAgain": "Ya, pasti!", "submittedAt": "2026-07-19T13:05:00.000Z"}'::jsonb,
-  FALSE,
+  TRUE,
+  '{"communication": 76, "technical": 71, "problemSolving": 71, "cultureFit": 73, "expression": 76}'::jsonb,
   NOW() - INTERVAL '21 days', NOW() - INTERVAL '21 days'
 ),
 -- ── Sesi 3 ────────────────────────────────────────────────────────────────────
@@ -150,7 +152,7 @@ VALUES
     {"role": "user", "text": "Waktu query laporan bulanan turun dari sekitar 4 detik menjadi di bawah 600 milidetik setelah partisi dan indeks diterapkan."}
   ]'::jsonb,
   '{
-    "scores": {"communication": 80, "technical": 82, "problemSolving": 78, "cultureFit": 76},
+    "scores": {"communication": 80, "technical": 82, "problemSolving": 78, "cultureFit": 76, "expression": 73},
     "strengths": ["Menyertakan angka hasil pengukuran performa yang konkret", "Alur penjelasan teknis tersusun dari masalah menuju solusi"],
     "weaknesses": ["Belum membahas risiko atau trade-off dari strategi partisi", "Aspek kolaborasi dengan tim belum banyak disinggung"],
     "overallFeedback": "Peningkatan terlihat jelas, terutama pada kemampuan menyajikan hasil kerja secara terukur.",
@@ -165,6 +167,7 @@ VALUES
   '{"dominantExpression": "neutral", "confidenceScore": 73, "nervousnessIndicator": 41, "totalFramesAnalyzed": 3240, "expressionDistribution": {"neutral": 62, "happy": 24, "fearful": 8, "surprised": 4, "sad": 2}}'::jsonb,
   '{"selfScore": 4, "confidenceLevel": "Cukup Percaya Diri", "difficultyRating": 3, "whatWentWell": "Saya berhasil menyebutkan angka hasil optimasi.", "whatToImprove": "Saya perlu menjelaskan trade-off dari keputusan teknis.", "platformRating": 5, "platformFeedback": "Analisis STAR-nya membantu saya paham struktur jawaban.", "wouldUseAgain": "Ya, pasti!", "submittedAt": "2026-07-26T10:40:00.000Z"}'::jsonb,
   TRUE,
+  '{"communication": 84, "technical": 80, "problemSolving": 83, "cultureFit": 80, "expression": 82}'::jsonb,
   NOW() - INTERVAL '14 days', NOW() - INTERVAL '14 days'
 ),
 -- ── Sesi 4 ────────────────────────────────────────────────────────────────────
@@ -186,7 +189,7 @@ VALUES
     {"role": "user", "text": "Saya menambahkan alert pada metrik latensi dan membuat catatan post-mortem singkat, lalu memasukkan pengecekan indeks ke dalam daftar review sebelum rilis."}
   ]'::jsonb,
   '{
-    "scores": {"communication": 86, "technical": 85, "problemSolving": 88, "cultureFit": 82},
+    "scores": {"communication": 86, "technical": 85, "problemSolving": 88, "cultureFit": 82, "expression": 84},
     "strengths": ["Menunjukkan rasa tanggung jawab dengan tindakan pencegahan setelah insiden", "Proses diagnosis masalah dijelaskan secara sistematis", "Terbiasa memakai metrik sebagai dasar keputusan"],
     "weaknesses": ["Peran rekan tim dalam penyelesaian insiden belum disebutkan"],
     "overallFeedback": "Jawaban sudah mendekati standar kandidat siap kerja, lengkap dengan langkah pencegahan setelah masalah teratasi.",
@@ -201,6 +204,7 @@ VALUES
   '{"dominantExpression": "happy", "confidenceScore": 84, "nervousnessIndicator": 27, "totalFramesAnalyzed": 3720, "expressionDistribution": {"neutral": 49, "happy": 38, "surprised": 7, "fearful": 4, "sad": 2}}'::jsonb,
   '{"selfScore": 4, "confidenceLevel": "Percaya Diri", "difficultyRating": 4, "whatWentWell": "Saya menjelaskan proses debugging dengan runtut.", "whatToImprove": "Saya lupa menyebut kontribusi rekan tim.", "platformRating": 5, "platformFeedback": "Feedback ekspresi wajahnya sangat membantu.", "wouldUseAgain": "Ya, pasti!", "submittedAt": "2026-08-02T15:15:00.000Z"}'::jsonb,
   TRUE,
+  '{"communication": 82, "technical": 88, "problemSolving": 84, "cultureFit": 76, "expression": 74}'::jsonb,
   NOW() - INTERVAL '7 days', NOW() - INTERVAL '7 days'
 ),
 -- ── Sesi 5 (paling baru, skor tertinggi) ──────────────────────────────────────
@@ -222,7 +226,7 @@ VALUES
     {"role": "user", "text": "Saya menulis pengujian integrasi yang mengirim permintaan serentak dengan kunci sama, lalu memverifikasi hanya satu baris transaksi terbentuk. Pengujian ini saya jalankan otomatis di pipeline CI."}
   ]'::jsonb,
   '{
-    "scores": {"communication": 90, "technical": 93, "problemSolving": 92, "cultureFit": 88},
+    "scores": {"communication": 90, "technical": 93, "problemSolving": 92, "cultureFit": 88, "expression": 91},
     "strengths": ["Menguasai pola idempotency dan mampu menjelaskannya dengan lugas", "Menyertakan strategi pengujian sebagai bukti solusi bekerja", "Kesadaran terhadap keamanan dan keandalan sistem sangat baik"],
     "weaknesses": ["Dapat ditambahkan pembahasan mengenai penanganan kegagalan jaringan pada sisi klien"],
     "overallFeedback": "Performa wawancara sangat solid dan layak direkomendasikan untuk tahap berikutnya.",
@@ -237,6 +241,7 @@ VALUES
   '{"dominantExpression": "happy", "confidenceScore": 91, "nervousnessIndicator": 18, "totalFramesAnalyzed": 4080, "expressionDistribution": {"happy": 47, "neutral": 44, "surprised": 5, "fearful": 3, "sad": 1}}'::jsonb,
   '{"selfScore": 5, "confidenceLevel": "Sangat Percaya Diri", "difficultyRating": 4, "whatWentWell": "Saya bisa menjelaskan solusi teknis sekaligus cara mengujinya.", "whatToImprove": "Menambah pembahasan penanganan kegagalan jaringan.", "platformRating": 5, "platformFeedback": "Sangat membantu untuk persiapan wawancara nyata.", "wouldUseAgain": "Ya, pasti!", "submittedAt": "2026-08-07T11:30:00.000Z"}'::jsonb,
   TRUE,
+  '{"communication": 86, "technical": 90, "problemSolving": 88, "cultureFit": 83, "expression": 81}'::jsonb,
   NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days'
 );
 

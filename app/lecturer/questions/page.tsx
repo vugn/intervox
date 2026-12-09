@@ -156,16 +156,7 @@ export default function LecturerQuestionsPage() {
       await loadQuestions(newId);
     } catch (err: any) {
       console.error('Failed to create category:', err);
-      // Fallback lokal jika ada gangguan koneksi/RLS
-      const newId = `custom-${Date.now()}`;
-      const newCatItem = { id: newId, categoryName: newCategoryName.trim() };
-      setCategories((prev) => [newCatItem, ...prev]);
-      setSelectedCategory(newId);
-      setNewCategoryName('');
-      setNewCategoryDesc('');
-      setShowAddCategory(false);
-      setSuccessMsg(`Kategori "${newCatItem.categoryName}" siap digunakan!`);
-      setTimeout(() => setSuccessMsg(''), 4000);
+      setErrorMsg(err?.message || 'Gagal menambah kategori wawancara. Periksa hak akses akun Anda.');
     } finally {
       setSavingCategory(false);
     }
@@ -244,6 +235,20 @@ export default function LecturerQuestionsPage() {
       <div className="flex-1 flex items-center justify-center p-4 min-h-screen">
         <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
         <span className="ml-3 text-slate-500 font-medium">Memuat Bank Soal Dosen...</span>
+      </div>
+    );
+  }
+
+  if (!user || !['lecturer', 'administrator'].includes(userData?.role)) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-4 min-h-screen">
+        <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 text-center max-w-md w-full">
+          <h2 className="text-xl font-bold text-slate-900 mb-2">Akses Ditolak</h2>
+          <p className="text-slate-600 mb-6">Halaman ini khusus untuk Dosen Pembimbing atau Administrator.</p>
+          <Link href="/dashboard" className="bg-indigo-600 text-white px-6 py-3 rounded-xl font-medium hover:bg-indigo-700 transition-colors inline-block">
+            Ke Dashboard Utama
+          </Link>
+        </div>
       </div>
     );
   }

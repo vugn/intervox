@@ -99,6 +99,7 @@ export async function getUserByUid(uid: string) {
     gpa: profile?.gpa,
     skills: profile?.skills,
     linkedinUrl: profile?.linkedin_url,
+    githubUrl: profile?.github_url,
   };
 }
 
@@ -155,7 +156,7 @@ export async function upsertUser(uid: string, data: Record<string, unknown>) {
   // 2. Upsert student profile if there's profile data
   const hasProfileData = [
     "npm", "university", "major", "graduationYear", "targetIndustry",
-    "bio", "cvPath", "cvUrl", "gpa", "skills", "linkedinUrl",
+    "bio", "cvPath", "cvUrl", "gpa", "skills", "linkedinUrl", "githubUrl",
   ].some((key) => data[key] !== undefined);
 
   if (hasProfileData) {
@@ -171,6 +172,7 @@ export async function upsertUser(uid: string, data: Record<string, unknown>) {
       gpa: data.gpa as number | undefined,
       skills: data.skills as string | undefined,
       linkedin_url: data.linkedinUrl as string | undefined,
+      github_url: data.githubUrl as string | undefined,
       updated_at: new Date().toISOString(),
     };
 
@@ -384,6 +386,7 @@ export async function updateSession(
   if (data.expressionData !== undefined) payload.expression_data = data.expressionData;
   if (data.isVerifiedByExpert !== undefined) payload.is_verified_by_expert = data.isVerifiedByExpert;
   if (data.expertFeedback !== undefined) payload.expert_feedback = data.expertFeedback;
+  if (data.expertScores !== undefined) payload.expert_scores = data.expertScores;
   // expert_id has a foreign key to users(id), so accept either id form.
   if (data.expertId !== undefined) {
     payload.expert_id = data.expertId
@@ -437,6 +440,7 @@ export async function getSessionById(sessionId: string) {
     starAnalysis: session.star_analysis,
     isVerifiedByExpert: session.is_verified_by_expert,
     expertFeedback: session.expert_feedback,
+    expertScores: session.expert_scores,
     expertId: session.expert_id,
     candidateName: session.candidate_name,
     candidateEmail: session.candidate_email,
@@ -480,6 +484,7 @@ export async function listSessionsByUser(userId: string) {
     completedAt: session.end_time,
     analysis: session.analysis,
     transcript: session.transcript,
+    expertScores: session.expert_scores,
   }));
 }
 
@@ -508,6 +513,7 @@ export async function listAllSessions() {
     completedAt: session.end_time,
     analysis: session.analysis,
     transcript: session.transcript,
+    expertScores: session.expert_scores,
   }));
 }
 

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { REPORT_ITEMS } from '@/lib/report-templates';
+import { REPORT_ITEMS, SCORE_DIMENSIONS } from '@/lib/report-templates';
 import { ArrowLeft, Download, FileSpreadsheet } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useWireframe } from '@/app/client-layout';
@@ -139,6 +139,15 @@ const DEMO_ROWS: Record<string, Array<Record<string, string | number>>> = {
     { Level: 'medium', TotalSesi: 14, 'Sesi Skor < 70': 4, 'Persentase Kesulitan (%)': 29 },
     { Level: 'hard', TotalSesi: 5, 'Sesi Skor < 70': 3, 'Persentase Kesulitan (%)': 60 },
   ],
+
+  'system-vs-lecturer': [
+    { Dimensi: 'Komunikasi', 'Jumlah Sesi': 5, 'Rata-rata Sistem': '81.40', 'Rata-rata Dosen': '80.60', 'Rata-rata Selisih (MAE)': '3.60', Kategori: 'Sangat Sesuai' },
+    { Dimensi: 'Kemampuan Teknis', 'Jumlah Sesi': 5, 'Rata-rata Sistem': '78.80', 'Rata-rata Dosen': '79.40', 'Rata-rata Selisih (MAE)': '2.60', Kategori: 'Sangat Sesuai' },
+    { Dimensi: 'Pemecahan Masalah', 'Jumlah Sesi': 5, 'Rata-rata Sistem': '79.20', 'Rata-rata Dosen': '79.00', 'Rata-rata Selisih (MAE)': '4.20', Kategori: 'Sangat Sesuai' },
+    { Dimensi: 'Culture Fit', 'Jumlah Sesi': 5, 'Rata-rata Sistem': '78.80', 'Rata-rata Dosen': '77.40', 'Rata-rata Selisih (MAE)': '5.00', Kategori: 'Sangat Sesuai' },
+    { Dimensi: 'Ekspresi', 'Jumlah Sesi': 5, 'Rata-rata Sistem': '73.60', 'Rata-rata Dosen': '76.00', 'Rata-rata Selisih (MAE)': '10.40', Kategori: 'Sesuai' },
+    { Dimensi: 'Skor Akhir', 'Jumlah Sesi': 5, 'Rata-rata Sistem': '78.36', 'Rata-rata Dosen': '78.48', 'Rata-rata Selisih (MAE)': '3.88', Kategori: 'Sangat Sesuai' },
+  ],
 };
 
 const formatDate = (value: unknown) => {
@@ -160,6 +169,7 @@ const getSessionScore = (session: any) => {
         Number(scores.technical ?? 0),
         Number(scores.problemSolving ?? 0),
         Number(scores.cultureFit ?? 0),
+        Number(scores.expression ?? 0),
     ].filter((value) => value > 0);
 
     if (!values.length) return 0;
@@ -194,7 +204,7 @@ export default function ReportDetailPage() {
                     'active-participants', 'module-statistics', 'difficulty-analysis', 'system-stats', 'user-feedback',
                     'question-bank-usage', 'student-competency-summary', 'class-error-analysis',
                     'question-difficulty-evaluation', 'student-practice-attendance', 'lecturer-mentoring-summary',
-                    'score-evaluation'
+                    'score-evaluation', 'system-vs-lecturer'
                 ].includes(type);
                 const sessionsRaw: any[] = (isAggregatedReport || isAdmin)
                     ? await listAllSessions()
@@ -273,6 +283,35 @@ export default function ReportDetailPage() {
                             'Skor Ekspresi': session.analysis?.scores?.expression || '-',
                             Tanggal: formatDate(session.createdAt),
                         }));
+                        break;
+                    }
+                    case 'system-vs-lecturer': {
+                        const rated = sessions.filter((s: any) => s.expertScores && s.analysis?.scores);
+                        const category = (mae: number) => mae <= 10 ? 'Sangat Sesuai' : mae <= 20 ? 'Sesuai' : 'Kurang Sesuai';
+                        const avg = (xs: number[]) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+                        const row = (label: string, sys: number[], dos: number[]) => {
+                            const mae = avg(sys.map((v, i) => Math.abs(v - dos[i])));
+                            return {
+                                Dimensi: label,
+                                'Jumlah Sesi': sys.length,
+                                'Rata-rata Sistem': avg(sys).toFixed(2),
+                                'Rata-rata Dosen': avg(dos).toFixed(2),
+                                'Rata-rata Selisih (MAE)': mae.toFixed(2),
+                                Kategori: category(mae),
+                            };
+                        };
+                        if (rated.length) {
+                            dynamicRows = SCORE_DIMENSIONS.map(({ key, label }) => row(
+                                label,
+                                rated.map((s: any) => Number(s.analysis.scores[key] ?? 0)),
+                                rated.map((s: any) => Number(s.expertScores[key] ?? 0)),
+                            ));
+                            dynamicRows.push(row(
+                                'Skor Akhir',
+                                rated.map((s: any) => avg(SCORE_DIMENSIONS.map(({ key }) => Number(s.analysis.scores[key] ?? 0)))),
+                                rated.map((s: any) => avg(SCORE_DIMENSIONS.map(({ key }) => Number(s.expertScores[key] ?? 0)))),
+                            ));
+                        }
                         break;
                     }
                     case 'strength-weakness': {
@@ -595,7 +634,7 @@ export default function ReportDetailPage() {
                 }
 
                 // Limit rows to 5 items in wireframe mode to keep screenshots compact
-                if (isWireframe) {
+                if (isWireframe && type !== 'system-vs-lecturer') {
                     dynamicRows = dynamicRows.slice(0, 5);
                 }
 
@@ -750,11 +789,11 @@ export default function ReportDetailPage() {
         );
     }
 
-    if (report.adminOnly && !isAdmin) {
+    if ((report.adminOnly || report.lecturerOnly) && !isAdmin && !isWireframe) {
         return (
             <div className="container mx-auto px-4 py-12 max-w-3xl">
                 <h1 className="text-2xl font-bold text-slate-900 mb-2">Akses ditolak</h1>
-                <p className="text-slate-600 mb-4">Laporan ini hanya tersedia untuk admin.</p>
+                <p className="text-slate-600 mb-4">Laporan ini hanya tersedia untuk dosen, administrator, atau dekan.</p>
                 <Link href="/reports" className="text-indigo-600 hover:underline">Kembali ke daftar laporan</Link>
             </div>
         );

@@ -35,8 +35,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const allowMockRole =
+      process.env.NODE_ENV !== 'production' ||
+      process.env.NEXT_PUBLIC_WIREFRAME_MODE === 'true';
     const mockRoleParam =
-      typeof window !== 'undefined'
+      allowMockRole && typeof window !== 'undefined'
         ? new URLSearchParams(window.location.search).get('mockRole')
         : null;
 
@@ -61,6 +64,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         setUser(mockUser);
         setUserData({
           uid: mockUser.id,
+          id: mockUser.id,
           email: mockUser.email,
           fullName: nameMap[mockRoleParam] || mockRoleParam,
           role: mockRoleParam,
@@ -155,6 +159,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       // Use fallback data instead of signing out
       setUserData({
         uid: supaUser.id,
+        id: supaUser.id,
         email: supaUser.email,
         displayName:
           supaUser.user_metadata?.full_name ??
@@ -220,7 +225,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
         // Trigger Resend email notifications
         const { notifyNewRegistration } = await import('@/app/actions/email');
-        await notifyNewRegistration(displayName, email).catch(console.error);
+        await notifyNewRegistration(data.session.access_token, displayName).catch(console.error);
       } catch (e) {
         // syncUserData will retry when onAuthStateChange fires
         console.warn('User record creation deferred to syncUserData:', e);

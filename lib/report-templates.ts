@@ -171,5 +171,22 @@ export const REPORT_ITEMS: ReportItem[] = [
     exportTypes: ["PDF", "Excel"],
     lecturerOnly: true,
     requireSignature: true,
+  },  {
+    id: "r19",
+    title: "Laporan Perbandingan Penilaian Sistem dan Dosen",
+    description: "Perbandingan skor AI dengan nilai dosen per dimensi beserta rata-rata selisih (MAE).",
+    type: "system-vs-lecturer",
+    exportTypes: ["PDF", "Excel"],
+    lecturerOnly: true,
+    requireSignature: true,
   },
 ];
+
+// Dimensi skor yang dinilai sistem (analysis.scores) dan dosen (expert_scores).
+export const SCORE_DIMENSIONS = [
+  { key: "communication", label: "Komunikasi" },
+  { key: "technical", label: "Kemampuan Teknis" },
+  { key: "problemSolving", label: "Pemecahan Masalah" },
+  { key: "cultureFit", label: "Culture Fit" },
+  { key: "expression", label: "Ekspresi" },
+] as const;

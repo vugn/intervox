@@ -41,7 +41,6 @@ export default function InterviewSetup() {
 
   useEffect(() => {
     if (!user) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setFormData((prev) => ({
       ...prev,
       name: userData?.displayName || user.user_metadata?.full_name || prev.name,

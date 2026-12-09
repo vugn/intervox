@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { listAllUsers, updateUserAccountStatus, updateUserRole } from '@/lib/data-service';
 import { notifyAccountApproved } from '@/app/actions/email';
 import { useAuth } from '@/hooks/use-auth';
+import { supabase } from '@/lib/supabase';
 import { CheckCircle, XCircle, Clock, Search, AlertCircle, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 
 type UserData = {
@@ -68,7 +69,10 @@ export default function AdminUsersPage() {
 
       // Trigger Email Notification if approved
       if (newStatus === 'approved') {
-        await notifyAccountApproved(userName, userEmail).catch(e => console.error("Email failed:", e));
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          await notifyAccountApproved(session.access_token, userId).catch(e => console.error("Email failed:", e));
+        }
       }
 
     } catch (error) {
@@ -183,7 +187,6 @@ export default function AdminUsersPage() {
                           <option value="student">Student</option>
                           <option value="lecturer">Lecturer</option>
                           <option value="administrator">Administrator</option>
-                          <option value="head_of_program">Head Of Program</option>
                           <option value="dean">Dean</option>
                         </select>
                         {actionLoading === user.id + '-role' && <Loader2 className="w-4 h-4 ml-2 animate-spin text-indigo-500" />}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, Suspense, createContext, useContext } from 'react';
+import { useEffect, useState, useCallback, Suspense, createContext, useContext } from 'react';
 import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import { AuthProvider, useAuth } from '@/hooks/use-auth';
 import { Loader2 } from 'lucide-react';
@@ -9,11 +9,24 @@ const WireframeContext = createContext(false);
 
 export const useWireframe = () => useContext(WireframeContext);
 
-function WireframeProvider({ children }: { children: React.ReactNode }) {
+function WireframeParamSync({ onChange }: { onChange: (value: string | null) => void }) {
   const searchParams = useSearchParams();
+  const wf = searchParams.get('wf');
+
+  useEffect(() => {
+    onChange(wf);
+  }, [wf, onChange]);
+
+  return null;
+}
+
+function WireframeProvider({ children }: { children: React.ReactNode }) {
   const envWireframeEnabled = process.env.NEXT_PUBLIC_WIREFRAME_MODE === 'true';
-  const wireframeParam = searchParams.get('wf');
-  const isWireframe = wireframeParam === '1' || (wireframeParam !== '0' && envWireframeEnabled);
+  const allowQueryWireframe = process.env.NODE_ENV !== 'production' || envWireframeEnabled;
+  const [wireframeParam, setWireframeParam] = useState<string | null>(null);
+  const handleParamChange = useCallback((val: string | null) => setWireframeParam(val), []);
+  const effectiveParam = allowQueryWireframe ? wireframeParam : null;
+  const isWireframe = effectiveParam === '1' || (effectiveParam !== '0' && envWireframeEnabled);
 
   useEffect(() => {
     document.body.classList.toggle('wf-mode', isWireframe);
@@ -24,6 +37,11 @@ function WireframeProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <WireframeContext.Provider value={isWireframe}>
+      {allowQueryWireframe && (
+        <Suspense fallback={null}>
+          <WireframeParamSync onChange={handleParamChange} />
+        </Suspense>
+      )}
       {children}
     </WireframeContext.Provider>
   );
@@ -68,26 +86,42 @@ function ProtectedRouteGuard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const isWireframe = useWireframe();
 
+  const isProtectedRoute =
+    pathname.startsWith('/dashboard') ||
+    pathname.startsWith('/interview') ||
+    pathname.startsWith('/profile') ||
+    pathname.startsWith('/reports') ||
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/lecturer');
+
+  const isUnauthorizedRole = Boolean(
+    user &&
+      userData &&
+      ((pathname.startsWith('/admin') && userData.role !== 'administrator') ||
+        (pathname.startsWith('/lecturer') && !['lecturer', 'administrator'].includes(userData.role))),
+  );
+
+  const isBlockedAccountStatus =
+    userData?.accountStatus === 'pending' || userData?.accountStatus === 'rejected';
+
   useEffect(() => {
     if (loading || isWireframe) return;
-
-    const isProtectedRoute = pathname.startsWith('/dashboard') || 
-                             pathname.startsWith('/interview') || 
-                             pathname.startsWith('/profile') || 
-                             pathname.startsWith('/reports') || 
-                             pathname.startsWith('/admin');
 
     if (isProtectedRoute) {
       if (!user) {
         router.replace('/auth');
       } else if (userData?.accountStatus === 'pending') {
         router.replace('/pending');
+      } else if (userData?.accountStatus === 'rejected') {
+        router.replace('/rejected');
+      } else if (isUnauthorizedRole) {
+        router.replace('/dashboard');
       }
     }
-  }, [user, userData, loading, pathname, router, isWireframe]);
+  }, [user, userData, loading, pathname, router, isWireframe, isProtectedRoute, isUnauthorizedRole]);
 
-  // If loading and trying to access a protected route, don't flash content
-  if (loading && !isWireframe && (pathname.startsWith('/dashboard') || pathname.startsWith('/interview') || pathname.startsWith('/profile') || pathname.startsWith('/reports') || pathname.startsWith('/admin'))) {
+  // Block protected routes from flashing content while loading or redirecting
+  if (!isWireframe && isProtectedRoute && (loading || !user || isBlockedAccountStatus || isUnauthorizedRole)) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
@@ -101,15 +135,13 @@ function ProtectedRouteGuard({ children }: { children: React.ReactNode }) {
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   return (
     <AuthProvider>
-      <Suspense fallback={null}>
-        <WireframeProvider>
-          <BrowserWrapper>
-            <ProtectedRouteGuard>
-              {children}
-            </ProtectedRouteGuard>
-          </BrowserWrapper>
-        </WireframeProvider>
-      </Suspense>
+      <WireframeProvider>
+        <BrowserWrapper>
+          <ProtectedRouteGuard>
+            {children}
+          </ProtectedRouteGuard>
+        </BrowserWrapper>
+      </WireframeProvider>
     </AuthProvider>
   );
 }
