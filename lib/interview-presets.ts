@@ -67,3 +67,11 @@ export function getInterviewPreset(mode?: string | null): InterviewDurationPrese
   const found = INTERVIEW_DURATION_PRESETS.find((preset) => preset.id === mode);
   return found || INTERVIEW_DURATION_PRESETS.find((preset) => preset.id === 'standard')!;
 }
+
+export const CLOSING_SESSION_PATTERN =
+  /(sesi wawancara (ini )?(telah |sudah )?(berakhir|selesai)|wawancara (kita |ini )?(telah |sudah )?(berakhir|selesai)|klik tombol akhiri sesi|silakan akhiri sesi|interview (session )?(is now |has )?(complete|completed|concluded|over|ended)|concludes (our|this) interview|click (the )?end session)/i;
+
+export function isClosingInterviewMessage(text: string): boolean {
+  if (!text || typeof text !== 'string') return false;
+  return CLOSING_SESSION_PATTERN.test(text);
+}

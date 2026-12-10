@@ -190,6 +190,22 @@ export class AudioQueue {
     }
   }
 
+  async unlock(): Promise<void> {
+    if (this.closed) return;
+    try {
+      if (this.audioContext.state === "suspended") {
+        await this.audioContext.resume();
+      }
+      const buffer = this.audioContext.createBuffer(1, 1, this.inputSampleRate);
+      const source = this.audioContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.outputNode);
+      source.start(0);
+    } catch {
+      // ignore unlock errors when no gesture is present
+    }
+  }
+
   isPlaying(): boolean {
     return this.playing;
   }
@@ -223,7 +239,7 @@ export class AudioQueue {
     source.connect(this.outputNode);
 
     const currentTime = this.audioContext.currentTime;
-    const startTime = Math.max(currentTime + 0.01, this.nextStartTime);
+    const startTime = Math.max(currentTime + 0.02, this.nextStartTime);
     this.nextStartTime = startTime + buffer.duration;
 
     this.sources.push(source);

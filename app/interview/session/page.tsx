@@ -28,7 +28,7 @@ import {
 } from '@/lib/data-service';
 import { useAuth } from '@/hooks/use-auth';
 import { useFaceExpression } from '@/hooks/use-face-expression';
-import { getInterviewPreset } from '@/lib/interview-presets';
+import { getInterviewPreset, isClosingInterviewMessage } from '@/lib/interview-presets';
 
 type PermissionStatus = 'idle' | 'requesting' | 'granted' | 'denied';
 type CameraPermissionStatus = PermissionStatus | 'unavailable';
@@ -101,13 +101,16 @@ function InterviewSessionContent() {
 
   const [remainingSeconds, setRemainingSeconds] = useState(durationSeconds);
   const [wrapUpNotice, setWrapUpNotice] = useState('');
+  const [autoEndCountdown, setAutoEndCountdown] = useState<number | null>(null);
+  const [sessionCompletedNotice, setSessionCompletedNotice] = useState(false);
 
   const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoScrollRef = useRef(true);
-  const hasStartedGreeting = useRef(false);
   const hasSentWrapUpRef = useRef(false);
   const wrapUpPendingRef = useRef(false);
   const hasAutoEndedRef = useRef(false);
+  const autoEndCancelledRef = useRef(false);
+  const timeoutForceTimerRef = useRef<number | null>(null);
   const lastVoiceActiveAtRef = useRef(0);
   const transcriptRef = useRef<Array<{ role: 'user' | 'ai'; text: string; isFinal?: boolean }>>([]);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -137,7 +140,12 @@ ${focusAreas ? `\nKey focus areas: ${focusAreas}.\n` : ''}
 2. Pace every turn cleanly so all ${targetQuestions} main questions and your closing wrap-up fit comfortably within ${durationMinutes} minutes.
 3. Ask ONLY ONE concise question at a time. Never stack multiple questions in one turn.
 4. Track how many main questions you have asked. Do NOT introduce a new main question once ${targetQuestions} main questions have been asked or when told the session timer is wrapping up.
-5. When told the time is wrapping up or after question #${targetQuestions} is answered, give a brief 1-2 sentence appreciation and closing statement, then STOP without asking any further question.
+5. Closing Protocol: As soon as all ${targetQuestions} main questions have been answered OR when notified that time is wrapping up, thank ${name} briefly in 1-2 sentences, do NOT start small talk or ask any further questions, and explicitly conclude with the exact guidance:
+   ${
+     language.toLowerCase() === 'indonesian'
+       ? '"Sesi wawancara telah selesai. Silakan klik tombol Akhiri Sesi atau tunggu beberapa detik untuk melihat hasil evaluasi Anda."'
+       : '"This interview session is now complete. Please click End Session or wait a few seconds to view your evaluation report."'
+   }
 
 **Strict Turn-Taking Rules:**
 1. Keep every turn concise and spoken naturally: MAXIMUM 2-3 short sentences.
@@ -191,9 +199,25 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
     hasSentWrapUpRef.current = false;
     wrapUpPendingRef.current = false;
     hasAutoEndedRef.current = false;
+    autoEndCancelledRef.current = false;
+    if (timeoutForceTimerRef.current !== null) {
+      window.clearTimeout(timeoutForceTimerRef.current);
+      timeoutForceTimerRef.current = null;
+    }
     lastVoiceActiveAtRef.current = 0;
     setWrapUpNotice('');
+    setAutoEndCountdown(null);
+    setSessionCompletedNotice(false);
   }, [durationSeconds]);
+
+  useEffect(() => {
+    return () => {
+      if (timeoutForceTimerRef.current !== null) {
+        window.clearTimeout(timeoutForceTimerRef.current);
+        timeoutForceTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const refreshDevices = useCallback(async () => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return;
@@ -428,38 +452,14 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
     [inputDeviceId, refreshDevices, startPreviewAudioMeter, stopPreviewStreams],
   );
 
-  // Single-shot kickoff greeting when WebSocket connects
-  useEffect(() => {
-    if (!isConnected) {
-      hasStartedGreeting.current = false;
-      return;
-    }
-    if (hasStartedGreeting.current) return;
-
-    hasStartedGreeting.current = true;
-    const isIndo = language.toLowerCase() === 'indonesian';
-    const scope = focusAreas || role;
-
-    const kickoffPrompt = isIndo
-      ? `Mulai sesi wawancara berdurasi ${durationMinutes} menit (${targetQuestions} pertanyaan inti) sekarang. Sapa ${name} dengan hangat dalam maksimal 2 kalimat singkat untuk latihan ${moduleCategory} posisi ${role} (${scope}), tanyakan apakah sudah siap memulai, lalu BERHENTI dan tunggu jawaban kandidat.`
-      : `Start this ${durationMinutes}-minute interview (${targetQuestions} main questions) now. Greet ${name} warmly in at most 2 short sentences for the ${moduleCategory} practice targeting ${role} (${scope}), ask if they are ready to start, then STOP and wait for their reply.`;
-
-    sendText(kickoffPrompt);
-  }, [
-    isConnected,
-    role,
-    name,
-    moduleCategory,
-    focusAreas,
-    language,
-    durationMinutes,
-    targetQuestions,
-    sendText,
-  ]);
-
   const endInterviewAndSave = useCallback(
-    async (endedReason: 'manual' | 'timeout' = 'manual') => {
+    async (endedReason: 'manual' | 'timeout' | 'completed' = 'manual') => {
       if (isSaving) return;
+      if (timeoutForceTimerRef.current !== null) {
+        window.clearTimeout(timeoutForceTimerRef.current);
+        timeoutForceTimerRef.current = null;
+      }
+      setAutoEndCountdown(null);
       setIsSaving(true);
       setShowEndConfirm(false);
       disconnect();
@@ -471,7 +471,7 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
         role,
         mode: preset.id,
         autoAnalyze: '1',
-        ...(endedReason === 'timeout' ? { ended: 'timeout' } : {}),
+        ...(endedReason !== 'manual' ? { ended: endedReason } : {}),
       });
       const feedbackUrl = `/interview/feedback?${feedbackParams.toString()}`;
 
@@ -561,14 +561,27 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
       const isIndo = language.toLowerCase() === 'indonesian';
       sendText(
         isIndo
-          ? `[Instruksi Sistem] Sisa waktu wawancara tinggal sekitar ${remainingSeconds} detik. Jangan ajukan pertanyaan baru lagi. Berikan tanggapan singkat atas jawaban kandidat dan tutup wawancara secara sopan dalam 1-2 kalimat.`
-          : `[System Note] Only ${remainingSeconds} seconds remain in the interview. Do not ask any new question. Acknowledge the candidate briefly and wrap up politely in 1-2 sentences.`,
+          ? `[Instruksi Sistem] Sisa waktu wawancara tinggal sekitar ${remainingSeconds} detik. Jangan ajukan pertanyaan baru lagi. Ucapkan terima kasih singkat lalu sampaikan secara eksplisit: "Sesi wawancara telah selesai. Silakan klik tombol Akhiri Sesi atau tunggu beberapa detik untuk melihat hasil evaluasi Anda."`
+          : `[System Note] Only ${remainingSeconds} seconds remain in the interview. Do not ask any new question. Thank the candidate briefly and conclude explicitly with: "This interview session is now complete. Please click End Session or wait a few seconds to view your evaluation report."`,
       );
     }
 
     if (remainingSeconds <= 0 && !hasAutoEndedRef.current) {
-      hasAutoEndedRef.current = true;
-      void endInterviewAndSave('timeout');
+      if (turnState === 'ai-speaking' || turnState === 'ai-thinking') {
+        setWrapUpNotice('Waktu habis, menunggu pewawancara menyelesaikan kalimat penutup...');
+        if (timeoutForceTimerRef.current === null) {
+          timeoutForceTimerRef.current = window.setTimeout(() => {
+            timeoutForceTimerRef.current = null;
+            if (!hasAutoEndedRef.current) {
+              hasAutoEndedRef.current = true;
+              void endInterviewAndSave('timeout');
+            }
+          }, 8000);
+        }
+      } else {
+        hasAutoEndedRef.current = true;
+        void endInterviewAndSave('timeout');
+      }
     }
   }, [
     isConnected,
@@ -580,6 +593,53 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
     sendText,
     endInterviewAndSave,
   ]);
+
+  // Detect AI closing phrase once AI finishes its turn & start automatic end countdown
+  useEffect(() => {
+    if (
+      !isConnected ||
+      isSaving ||
+      turnState !== 'listening' ||
+      autoEndCountdown !== null ||
+      autoEndCancelledRef.current
+    ) {
+      return;
+    }
+
+    const lastMsg = transcript[transcript.length - 1];
+    if (!lastMsg || lastMsg.role !== 'ai' || !lastMsg.isFinal) return;
+
+    const userTurns = transcript.filter(
+      (item) => item.role === 'user' && item.text.trim().length > 0,
+    ).length;
+
+    if (
+      isClosingInterviewMessage(lastMsg.text) &&
+      (userTurns >= 1 || hasSentWrapUpRef.current)
+    ) {
+      setSessionCompletedNotice(true);
+      setAutoEndCountdown(4);
+    }
+  }, [isConnected, isSaving, turnState, transcript, autoEndCountdown]);
+
+  // Countdown tick for automatic redirect to feedback & analysis
+  useEffect(() => {
+    if (autoEndCountdown === null || !isConnected || isSaving) return;
+
+    if (autoEndCountdown <= 0) {
+      if (!hasAutoEndedRef.current) {
+        hasAutoEndedRef.current = true;
+        void endInterviewAndSave('completed');
+      }
+      return;
+    }
+
+    const tick = window.setTimeout(() => {
+      setAutoEndCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+    }, 1000);
+
+    return () => window.clearTimeout(tick);
+  }, [autoEndCountdown, isConnected, isSaving, endInterviewAndSave]);
 
   useEffect(() => {
     if (!showEndConfirm) return;
@@ -637,7 +697,16 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
       }
     }
 
-    await connect({ initialAudioStream: audioStream });
+    const isIndo = language.toLowerCase() === 'indonesian';
+    const scope = focusAreas || role;
+    const kickoffPrompt = isIndo
+      ? `Mulai sesi wawancara berdurasi ${durationMinutes} menit (${targetQuestions} pertanyaan inti) sekarang. Sapa ${name} dengan hangat dalam maksimal 2 kalimat singkat untuk latihan ${moduleCategory} posisi ${role} (${scope}), tanyakan apakah sudah siap memulai, lalu BERHENTI dan tunggu jawaban kandidat.`
+      : `Start this ${durationMinutes}-minute interview (${targetQuestions} main questions) now. Greet ${name} warmly in at most 2 short sentences for the ${moduleCategory} practice targeting ${role} (${scope}), ask if they are ready to start, then STOP and wait for their reply.`;
+
+    await connect({
+      initialAudioStream: audioStream,
+      initialPrompt: kickoffPrompt,
+    });
   };
 
   const turnStatusLabel = !isConnected
@@ -680,7 +749,7 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
           {/* Progress & Countdown */}
           <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0B0E14] border border-[#222938] text-xs font-medium text-[#CBD5E1] tabular-nums">
-            <span>Jawaban: {userAnswersCount} / {targetQuestions}</span>
+            <span>Respon: {userAnswersCount} • Target {targetQuestions} tanya</span>
           </div>
 
           <div
@@ -781,7 +850,42 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
             </div>
           )}
 
-          {wrapUpNotice && isConnected && !error && (
+          {(sessionCompletedNotice || autoEndCountdown !== null) && isConnected && !error && (
+            <div className="absolute top-4 left-4 right-4 z-20 bg-emerald-500/15 border border-emerald-500/45 text-emerald-100 px-4 py-3 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-2.5 text-xs sm:text-sm">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-300 mt-0.5 sm:mt-0" />
+                <span>
+                  {autoEndCountdown !== null
+                    ? `Sesi wawancara telah selesai. Mengalihkan otomatis ke halaman evaluasi dalam ${autoEndCountdown} detik...`
+                    : 'Sesi wawancara telah selesai. Silakan akhiri sesi untuk memproses laporan hasil evaluasi.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                {autoEndCountdown !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      autoEndCancelledRef.current = true;
+                      setAutoEndCountdown(null);
+                    }}
+                    className="min-h-[34px] px-3 rounded-lg border border-emerald-400/35 text-xs font-medium text-emerald-100 hover:bg-emerald-500/20 transition-colors"
+                  >
+                    Tetap di Sini
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void endInterviewAndSave('completed')}
+                  disabled={isSaving}
+                  className="min-h-[34px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-60"
+                >
+                  Akhiri &amp; Lihat Hasil
+                </button>
+              </div>
+            </div>
+          )}
+
+          {wrapUpNotice && isConnected && !error && !sessionCompletedNotice && autoEndCountdown === null && (
             <div className="absolute top-4 left-4 right-4 z-20 bg-amber-500/10 border border-amber-500/40 text-amber-200 px-4 py-2.5 rounded-xl flex items-center gap-2.5 text-xs sm:text-sm">
               <Clock className="w-4 h-4 shrink-0 text-amber-300" />
               <span>{wrapUpNotice}</span>
@@ -1141,11 +1245,23 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
 
             <button
               type="button"
-              onClick={() => setShowEndConfirm(true)}
-              className="min-h-[46px] px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white flex items-center justify-center gap-2 text-sm font-semibold transition-colors"
+              onClick={() =>
+                sessionCompletedNotice
+                  ? void endInterviewAndSave('completed')
+                  : setShowEndConfirm(true)
+              }
+              className={`min-h-[46px] px-5 rounded-xl text-white flex items-center justify-center gap-2 text-sm font-semibold transition-colors ${
+                sessionCompletedNotice
+                  ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-400/50'
+                  : 'bg-red-600 hover:bg-red-700'
+              }`}
             >
-              <PhoneOff className="w-4 h-4" />
-              Akhiri Sesi
+              {sessionCompletedNotice ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <PhoneOff className="w-4 h-4" />
+              )}
+              {sessionCompletedNotice ? 'Akhiri & Lihat Hasil' : 'Akhiri Sesi'}
             </button>
           </div>
 
@@ -1177,11 +1293,23 @@ ${scoringGuide ? `\n**Evaluation Rubric (internal guidance, do not recite aloud)
 
             <button
               type="button"
-              onClick={() => setShowEndConfirm(true)}
-              className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors"
+              onClick={() =>
+                sessionCompletedNotice
+                  ? void endInterviewAndSave('completed')
+                  : setShowEndConfirm(true)
+              }
+              className={`min-h-[44px] px-4 rounded-xl text-white flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
+                sessionCompletedNotice
+                  ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-400/50'
+                  : 'bg-red-600 hover:bg-red-700'
+              }`}
             >
-              <PhoneOff className="w-4 h-4" />
-              Akhiri
+              {sessionCompletedNotice ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <PhoneOff className="w-4 h-4" />
+              )}
+              {sessionCompletedNotice ? 'Lihat Hasil' : 'Akhiri'}
             </button>
           </div>
         </div>

@@ -32,6 +32,24 @@ function sanitizeHttpUrl(rawUrl: string): string {
   return '#';
 }
 
+export function getAppBaseUrl(): string {
+  const candidates = [
+    process.env.NEXT_PUBLIC_SITE_URL?.trim(),
+    process.env.APP_URL?.trim(),
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`
+      : undefined,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL.trim()}` : undefined,
+  ];
+
+  for (const candidate of candidates) {
+    if (candidate && sanitizeHttpUrl(candidate) !== '#') {
+      return candidate.replace(/\/+$/, '');
+    }
+  }
+  return 'http://localhost:3000';
+}
+
 /**
  * Send an email using Resend.
  * If RESEND_API_KEY is not configured, logs the notification in server output instead.
@@ -143,6 +161,154 @@ export function getAdminNewUserNotificationTemplate(
           Verifikasi Sekarang
         </a>
       </div>
+    </div>
+  `;
+}
+
+export function getInterviewAnalysisReadyEmailTemplate(params: {
+  candidateName: string;
+  roleTarget: string;
+  overallScore: number;
+  scores: {
+    communication: number;
+    technical: number;
+    problemSolving: number;
+    cultureFit: number;
+    expression: number;
+  };
+  overallFeedback: string;
+  reportUrl: string;
+}) {
+  const safeName = escapeHtml(params.candidateName);
+  const safeRole = escapeHtml(params.roleTarget);
+  const safeFeedback = escapeHtml(params.overallFeedback);
+  const safeUrl = escapeHtml(sanitizeHttpUrl(params.reportUrl));
+
+  const rows = [
+    { label: 'Komunikasi', score: params.scores.communication },
+    { label: 'Kemampuan Teknis', score: params.scores.technical },
+    { label: 'Pemecahan Masalah', score: params.scores.problemSolving },
+    { label: 'Culture Fit', score: params.scores.cultureFit },
+    { label: 'Ekspresi Wajah', score: params.scores.expression },
+  ];
+
+  const rowsHtml = rows
+    .map(
+      (r) => `
+        <tr>
+          <td style="padding: 8px 12px; border-bottom: 1px solid #E6E4DF; color: #5B616E; font-size: 13px;">${r.label}</td>
+          <td style="padding: 8px 12px; border-bottom: 1px solid #E6E4DF; color: #111318; font-weight: 700; text-align: right; font-size: 13px;">${Math.round(r.score)} / 100</td>
+        </tr>`,
+    )
+    .join('');
+
+  return `
+    <div style="font-family: Inter, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background-color: #FAF9F7; color: #111318;">
+      <div style="background-color: #FFFFFF; border: 1px solid #E6E4DF; border-radius: 14px; padding: 28px;">
+        <p style="margin: 0 0 8px 0; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #1D4ED8;">
+          Evaluasi Wawancara Selesai
+        </p>
+        <h2 style="margin: 0 0 12px 0; font-size: 20px; color: #111318;">
+          Hasil Analisis Intervox Anda Sudah Keluar
+        </h2>
+        <p style="margin: 0 0 20px 0; font-size: 14px; color: #5B616E; line-height: 1.6;">
+          Halo <strong style="color: #111318;">${safeName}</strong>, hasil evaluasi AI untuk simulasi posisi <strong style="color: #111318;">${safeRole}</strong> telah selesai diproses.
+        </p>
+
+        <div style="background-color: #EFF4FF; border: 1px solid #DBEAFE; border-radius: 10px; padding: 16px; margin-bottom: 20px;">
+          <p style="margin: 0; font-size: 12px; color: #1E40AF; font-weight: 600;">Skor Keseluruhan Sistem</p>
+          <p style="margin: 4px 0 0 0; font-size: 28px; font-weight: 700; color: #1D4ED8;">${Math.round(params.overallScore)} / 100</p>
+        </div>
+
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+
+        ${
+          safeFeedback
+            ? `<div style="background-color: #FAF9F7; border: 1px solid #E6E4DF; border-radius: 10px; padding: 14px; margin-bottom: 20px;">
+                <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: 700; color: #111318;">Ringkasan Umpan Balik</p>
+                <p style="margin: 0; font-size: 13px; color: #5B616E; line-height: 1.6;">${safeFeedback}</p>
+              </div>`
+            : ''
+        }
+
+        <p style="margin: 0 0 20px 0; font-size: 13px; color: #5B616E; line-height: 1.5;">
+          Laporan saat ini siap ditinjau dan akan diterbitkan sepenuhnya kepada mahasiswa setelah proses validasi dosen pembimbing selesai.
+        </p>
+
+        <div style="text-align: center;">
+          <a href="${safeUrl}" style="background-color: #1D4ED8; color: #FFFFFF; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 14px; display: inline-block;">
+            Buka Laporan Wawancara
+          </a>
+        </div>
+      </div>
+      <p style="margin: 16px 0 0 0; font-size: 12px; color: #848B98; text-align: center;">
+        Intervox · Platform Simulasi &amp; Evaluasi Wawancara Kerja AI
+      </p>
+    </div>
+  `;
+}
+
+export function getReportValidatedEmailTemplate(params: {
+  candidateName: string;
+  roleTarget: string;
+  systemScore: number;
+  lecturerScore: number;
+  expertFeedback?: string;
+  reportUrl: string;
+}) {
+  const safeName = escapeHtml(params.candidateName);
+  const safeRole = escapeHtml(params.roleTarget);
+  const safeNotes = params.expertFeedback ? escapeHtml(params.expertFeedback) : '';
+  const safeUrl = escapeHtml(sanitizeHttpUrl(params.reportUrl));
+
+  return `
+    <div style="font-family: Inter, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background-color: #FAF9F7; color: #111318;">
+      <div style="background-color: #FFFFFF; border: 1px solid #E6E4DF; border-radius: 14px; padding: 28px;">
+        <p style="margin: 0 0 8px 0; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #059669;">
+          Laporan Divalidasi &amp; Diterbitkan
+        </p>
+        <h2 style="margin: 0 0 12px 0; font-size: 20px; color: #111318;">
+          Laporan Wawancara Anda Telah Disetujui Dosen
+        </h2>
+        <p style="margin: 0 0 20px 0; font-size: 14px; color: #5B616E; line-height: 1.6;">
+          Halo <strong style="color: #111318;">${safeName}</strong>, dosen pembimbing telah memvalidasi dan menerbitkan laporan akhir wawancara Anda untuk posisi <strong style="color: #111318;">${safeRole}</strong>.
+        </p>
+
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
+          <tbody>
+            <tr>
+              <td style="padding: 10px 12px; border: 1px solid #E6E4DF; font-size: 13px; color: #5B616E;">Skor Rata-rata Sistem AI</td>
+              <td style="padding: 10px 12px; border: 1px solid #E6E4DF; font-size: 14px; font-weight: 700; text-align: right; color: #111318;">${params.systemScore.toFixed(1)}</td>
+            </tr>
+            <tr>
+              <td style="padding: 10px 12px; border: 1px solid #E6E4DF; font-size: 13px; color: #5B616E;">Skor Rata-rata Dosen</td>
+              <td style="padding: 10px 12px; border: 1px solid #E6E4DF; font-size: 14px; font-weight: 700; text-align: right; color: #1D4ED8;">${params.lecturerScore.toFixed(1)}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        ${
+          safeNotes
+            ? `<div style="background-color: #FAF9F7; border: 1px solid #E6E4DF; border-radius: 10px; padding: 14px; margin-bottom: 20px;">
+                <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: 700; color: #111318;">Catatan Dosen Pembimbing</p>
+                <p style="margin: 0; font-size: 13px; color: #5B616E; line-height: 1.6;">${safeNotes}</p>
+              </div>`
+            : ''
+        }
+
+        <div style="text-align: center;">
+          <a href="${safeUrl}" style="background-color: #1D4ED8; color: #FFFFFF; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 14px; display: inline-block;">
+            Lihat &amp; Unduh Laporan Lengkap
+          </a>
+        </div>
+      </div>
+      <p style="margin: 16px 0 0 0; font-size: 12px; color: #848B98; text-align: center;">
+        Intervox · Platform Simulasi &amp; Evaluasi Wawancara Kerja AI
+      </p>
     </div>
   `;
 }

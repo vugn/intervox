@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI, Type } from '@google/genai';
 import { checkRateLimit, verifyBearerUser } from '@/lib/server-auth';
+import {
+  getAppBaseUrl,
+  getInterviewAnalysisReadyEmailTemplate,
+  sendEmail,
+} from '@/lib/email-service';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -56,7 +61,7 @@ export async function POST(request: NextRequest) {
 
   const { data: sessionRow, error: sessionErr } = await auth.supabase
     .from('interview_sessions')
-    .select('id, user_id')
+    .select('id, user_id, candidate_name, candidate_email, role_target')
     .eq('id', sessionId)
     .maybeSingle();
 
@@ -303,8 +308,61 @@ Return ONLY a valid JSON object matching this schema:
       },
     };
 
+    let emailNotified = false;
+    try {
+      const emailRate = checkRateLimit(`email:analysis:${sessionId}`, 2, 10 * 60 * 1000);
+      if (emailRate.allowed) {
+        let recipientEmail = sessionRow.candidate_email?.trim() || '';
+        let candidateName = sessionRow.candidate_name?.trim() || '';
+
+        if ((!recipientEmail || !candidateName) && sessionRow.user_id) {
+          const { data: ownerRow } = await auth.supabase
+            .from('users')
+            .select('email, full_name')
+            .eq('id', sessionRow.user_id)
+            .maybeSingle();
+          if (!recipientEmail && ownerRow?.email) recipientEmail = ownerRow.email.trim();
+          if (!candidateName && ownerRow?.full_name) candidateName = ownerRow.full_name.trim();
+        }
+
+        if (!recipientEmail && auth.authUser.email) {
+          recipientEmail = auth.authUser.email.trim();
+        }
+
+        if (recipientEmail) {
+          const overallScore = Math.round(
+            (normalized.scores.communication +
+              normalized.scores.technical +
+              normalized.scores.problemSolving +
+              normalized.scores.cultureFit +
+              normalized.scores.expression) /
+              5,
+          );
+          const safeName = candidateName || recipientEmail.split('@')[0];
+          const targetRole = sessionRow.role_target || role;
+          const reportUrl = `${getAppBaseUrl()}/dashboard/report/${sessionId}`;
+
+          const emailRes = await sendEmail({
+            to: recipientEmail,
+            subject: `Hasil Analisis Wawancara ${targetRole} Sudah Keluar (${overallScore}/100)`,
+            html: getInterviewAnalysisReadyEmailTemplate({
+              candidateName: safeName,
+              roleTarget: targetRole,
+              overallScore,
+              scores: normalized.scores,
+              overallFeedback: normalized.overallFeedback,
+              reportUrl,
+            }),
+          });
+          emailNotified = Boolean(emailRes?.success);
+        }
+      }
+    } catch (emailErr) {
+      console.error('Failed to send analysis notification email:', emailErr);
+    }
+
     return NextResponse.json(
-      { analysis: normalized },
+      { analysis: normalized, emailNotified },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error: any) {

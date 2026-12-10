@@ -93,7 +93,14 @@ export function useLiveAPI({
   const audioPlayingRef = useRef(false);
   const postAiGuardUntilRef = useRef<number>(0);
   const unmuteTimerRef = useRef<number | null>(null);
+  const setupFallbackTimerRef = useRef<number | null>(null);
+  const kickoffWatchdogRef = useRef<number | null>(null);
   const isSessionActiveRef = useRef(false);
+  const setupCompleteRef = useRef(false);
+  const receivedFirstAiTurnRef = useRef(false);
+  const pendingKickoffRef = useRef<string | null>(null);
+  const initialAudioStreamRef = useRef<MediaStream | undefined>(undefined);
+  const kickoffRetryUsedRef = useRef(false);
   const currentSessionIdRef = useRef(0);
   const isConnectingRef = useRef(false);
 
@@ -119,6 +126,28 @@ export function useLiveAPI({
     if (unmuteTimerRef.current !== null) {
       window.clearTimeout(unmuteTimerRef.current);
       unmuteTimerRef.current = null;
+    }
+  }, []);
+
+  const clearLifecycleTimers = useCallback(() => {
+    if (setupFallbackTimerRef.current !== null) {
+      window.clearTimeout(setupFallbackTimerRef.current);
+      setupFallbackTimerRef.current = null;
+    }
+    if (kickoffWatchdogRef.current !== null) {
+      window.clearTimeout(kickoffWatchdogRef.current);
+      kickoffWatchdogRef.current = null;
+    }
+  }, []);
+
+  const dispatchTextOnSession = useCallback((session: any, text: string) => {
+    if (/gemini-(3|4)/i.test(activeModelRef.current)) {
+      session.sendRealtimeInput({ text });
+    } else {
+      session.sendClientContent({
+        turns: [{ role: "user", parts: [{ text }] }],
+        turnComplete: true,
+      });
     }
   }, []);
 
@@ -204,13 +233,14 @@ export function useLiveAPI({
   }, [clearUnmuteTimer]);
 
   const cleanupAudio = useCallback(() => {
+    clearLifecycleTimers();
     stopInputCapture();
     if (audioQueueRef.current) {
       audioQueueRef.current.close();
       audioQueueRef.current = null;
     }
     audioPlayingRef.current = false;
-  }, [stopInputCapture]);
+  }, [clearLifecycleTimers, stopInputCapture]);
 
   const startInputCapture = useCallback(
     async (
@@ -408,8 +438,14 @@ export function useLiveAPI({
 
   const disconnect = useCallback(() => {
     currentSessionIdRef.current += 1;
+    clearLifecycleTimers();
     isSessionActiveRef.current = false;
     isConnectingRef.current = false;
+    setupCompleteRef.current = false;
+    receivedFirstAiTurnRef.current = false;
+    pendingKickoffRef.current = null;
+    initialAudioStreamRef.current = undefined;
+    kickoffRetryUsedRef.current = false;
     serverTurnActiveRef.current = false;
     autoMutedRef.current = false;
     userMutedRef.current = false;
@@ -437,28 +473,66 @@ export function useLiveAPI({
     cleanupAudio();
     setIsConnected(false);
     setIsRecording(false);
-  }, [cleanupAudio]);
+  }, [clearLifecycleTimers, cleanupAudio]);
 
   const connect = useCallback(
-    async (options?: { initialAudioStream?: MediaStream }) => {
+    async (options?: {
+      initialAudioStream?: MediaStream;
+      initialPrompt?: string;
+    }) => {
       if (isSessionActiveRef.current || isConnectingRef.current) {
         return;
       }
 
+      const sessionId = currentSessionIdRef.current + 1;
+      currentSessionIdRef.current = sessionId;
+
       try {
+        clearLifecycleTimers();
+        if (audioQueueRef.current) {
+          audioQueueRef.current.close();
+          audioQueueRef.current = null;
+        }
+
+        // Create and unlock output AudioContext synchronously inside user gesture before any await
+        audioQueueRef.current = new AudioQueue(
+          24000,
+          outputDeviceIdRef.current,
+          (playing) => {
+            if (currentSessionIdRef.current !== sessionId) return;
+            audioPlayingRef.current = playing;
+            if (playing) {
+              lockMicForAi("ai-speaking");
+            } else {
+              maybeScheduleMicUnlock();
+            }
+          },
+        );
+        void audioQueueRef.current.unlock();
+
+        const trimmedInitialPrompt = options?.initialPrompt?.trim() || null;
+        setupCompleteRef.current = false;
+        receivedFirstAiTurnRef.current = false;
+        kickoffRetryUsedRef.current = false;
+        pendingKickoffRef.current = trimmedInitialPrompt;
+        initialAudioStreamRef.current = options?.initialAudioStream;
+
         isConnectingRef.current = true;
+        isSessionActiveRef.current = false;
+        audioPlayingRef.current = false;
         setIsConnecting(true);
-        setTurnState("connecting");
         setError(null);
         setTranscript([]);
 
-        const sessionId = currentSessionIdRef.current + 1;
-        currentSessionIdRef.current = sessionId;
-        isSessionActiveRef.current = false;
-        serverTurnActiveRef.current = false;
-        audioPlayingRef.current = false;
-        autoMutedRef.current = false;
-        setIsAutoMuted(false);
+        if (trimmedInitialPrompt) {
+          serverTurnActiveRef.current = true;
+          lockMicForAi("ai-thinking");
+        } else {
+          serverTurnActiveRef.current = false;
+          autoMutedRef.current = false;
+          setIsAutoMuted(false);
+          setTurnState("connecting");
+        }
 
         const {
           data: { session: authSession },
@@ -505,19 +579,107 @@ export function useLiveAPI({
           httpOptions: { apiVersion: "v1alpha" },
         });
 
-        audioQueueRef.current = new AudioQueue(
-          24000,
-          outputDeviceIdRef.current,
-          (playing) => {
-            if (currentSessionIdRef.current !== sessionId) return;
-            audioPlayingRef.current = playing;
-            if (playing) {
-              lockMicForAi("ai-speaking");
-            } else {
-              maybeScheduleMicUnlock();
-            }
-          },
-        );
+        let sessionPromiseRef: Promise<any> | null = null;
+
+        const handleSetupReady = (targetSessionId: number) => {
+          if (
+            setupCompleteRef.current ||
+            currentSessionIdRef.current !== targetSessionId
+          ) {
+            return;
+          }
+          setupCompleteRef.current = true;
+          if (setupFallbackTimerRef.current !== null) {
+            window.clearTimeout(setupFallbackTimerRef.current);
+            setupFallbackTimerRef.current = null;
+          }
+
+          isSessionActiveRef.current = true;
+          isConnectingRef.current = false;
+          setIsConnecting(false);
+          setIsConnected(true);
+
+          const activePromise = sessionPromiseRef || sessionRef.current;
+          const initialStream = initialAudioStreamRef.current;
+          initialAudioStreamRef.current = undefined;
+
+          if (activePromise) {
+            void startInputCapture(
+              activePromise,
+              targetSessionId,
+              initialStream,
+            ).catch((err: any) => {
+              if (currentSessionIdRef.current !== targetSessionId) return;
+              const micErrorMessage =
+                err?.message || err?.name || "Unknown microphone error";
+              setError("Microphone access denied or failed: " + micErrorMessage);
+              disconnect();
+            });
+          } else if (initialStream) {
+            initialStream.getTracks().forEach((t) => t.stop());
+          }
+
+          const kickoffText = pendingKickoffRef.current;
+          pendingKickoffRef.current = null;
+
+          if (kickoffText && activePromise) {
+            serverTurnActiveRef.current = true;
+            lockMicForAi("ai-thinking");
+
+            const sendKickoff = (attemptText: string) => {
+              void activePromise.then((session: any) => {
+                if (
+                  !isSessionActiveRef.current ||
+                  currentSessionIdRef.current !== targetSessionId
+                ) {
+                  return;
+                }
+                try {
+                  dispatchTextOnSession(session, attemptText);
+                } catch (err) {
+                  console.error("Failed to send kickoff turn:", err);
+                  serverTurnActiveRef.current = false;
+                  maybeScheduleMicUnlock();
+                }
+              });
+            };
+
+            sendKickoff(kickoffText);
+
+            kickoffWatchdogRef.current = window.setTimeout(() => {
+              kickoffWatchdogRef.current = null;
+              if (
+                !isSessionActiveRef.current ||
+                currentSessionIdRef.current !== targetSessionId ||
+                receivedFirstAiTurnRef.current
+              ) {
+                return;
+              }
+              if (!kickoffRetryUsedRef.current) {
+                kickoffRetryUsedRef.current = true;
+                sendKickoff(kickoffText);
+                kickoffWatchdogRef.current = window.setTimeout(() => {
+                  kickoffWatchdogRef.current = null;
+                  if (
+                    !isSessionActiveRef.current ||
+                    currentSessionIdRef.current !== targetSessionId ||
+                    receivedFirstAiTurnRef.current
+                  ) {
+                    return;
+                  }
+                  serverTurnActiveRef.current = false;
+                  maybeScheduleMicUnlock();
+                }, 7000);
+              }
+            }, 7000);
+          } else {
+            serverTurnActiveRef.current = false;
+            autoMutedRef.current = false;
+            setIsAutoMuted(false);
+            setTurnState("listening");
+            applyMicGate();
+          }
+        };
 
         const sessionPromise = ai.live.connect({
           model: tokenPayload.model,
@@ -546,34 +708,24 @@ export function useLiveAPI({
             },
           },
           callbacks: {
-            onopen: async () => {
+            onopen: () => {
               if (currentSessionIdRef.current !== sessionId) return;
               isSessionActiveRef.current = true;
-              isConnectingRef.current = false;
-              setIsConnecting(false);
-              setIsConnected(true);
-              setTurnState("listening");
-
-              try {
-                await startInputCapture(
-                  sessionPromise,
-                  sessionId,
-                  options?.initialAudioStream,
-                );
-              } catch (err: any) {
-                const micErrorMessage =
-                  err?.message || err?.name || "Unknown microphone error";
-                setError(
-                  "Microphone access denied or failed: " + micErrorMessage,
-                );
-                disconnect();
-              }
+              setupFallbackTimerRef.current = window.setTimeout(() => {
+                setupFallbackTimerRef.current = null;
+                handleSetupReady(sessionId);
+              }, 3500);
             },
             onmessage: (message: LiveServerMessage) => {
-              if (
-                !isSessionActiveRef.current ||
-                currentSessionIdRef.current !== sessionId
-              ) {
+              if (currentSessionIdRef.current !== sessionId) {
+                return;
+              }
+
+              if ((message as any)?.setupComplete) {
+                handleSetupReady(sessionId);
+              }
+
+              if (!isSessionActiveRef.current) {
                 return;
               }
 
@@ -586,6 +738,13 @@ export function useLiveAPI({
                 for (const part of parts) {
                   const base64Audio = part?.inlineData?.data;
                   if (base64Audio) {
+                    if (!receivedFirstAiTurnRef.current) {
+                      receivedFirstAiTurnRef.current = true;
+                      if (kickoffWatchdogRef.current !== null) {
+                        window.clearTimeout(kickoffWatchdogRef.current);
+                        kickoffWatchdogRef.current = null;
+                      }
+                    }
                     serverTurnActiveRef.current = true;
                     lockMicForAi("ai-speaking");
                     const float32Array = base64ToFloat32Array(base64Audio);
@@ -617,6 +776,13 @@ export function useLiveAPI({
                   serverContent.outputTranscription.finished,
                 );
                 if (rawText || finished) {
+                  if (!receivedFirstAiTurnRef.current) {
+                    receivedFirstAiTurnRef.current = true;
+                    if (kickoffWatchdogRef.current !== null) {
+                      window.clearTimeout(kickoffWatchdogRef.current);
+                      kickoffWatchdogRef.current = null;
+                    }
+                  }
                   serverTurnActiveRef.current = true;
                   if (!audioPlayingRef.current) {
                     lockMicForAi("ai-speaking");
@@ -721,6 +887,7 @@ export function useLiveAPI({
             onerror: (err) => {
               if (currentSessionIdRef.current !== sessionId) return;
               console.error("Live API Error:", err);
+              clearLifecycleTimers();
               isSessionActiveRef.current = false;
               isConnectingRef.current = false;
               serverTurnActiveRef.current = false;
@@ -736,6 +903,7 @@ export function useLiveAPI({
             },
             onclose: (event?: any) => {
               if (currentSessionIdRef.current !== sessionId) return;
+              clearLifecycleTimers();
               isSessionActiveRef.current = false;
               isConnectingRef.current = false;
               serverTurnActiveRef.current = false;
@@ -761,9 +929,17 @@ export function useLiveAPI({
           },
         });
 
+        sessionPromiseRef = sessionPromise;
         sessionRef.current = sessionPromise;
       } catch (err: any) {
+        clearLifecycleTimers();
+        cleanupAudio();
+        pendingKickoffRef.current = null;
+        initialAudioStreamRef.current = undefined;
         isConnectingRef.current = false;
+        serverTurnActiveRef.current = false;
+        autoMutedRef.current = false;
+        setIsAutoMuted(false);
         setIsConnecting(false);
         setTurnState("idle");
         setError("Failed to connect: " + (err?.message || "Unknown error"));
@@ -776,9 +952,12 @@ export function useLiveAPI({
       durationMinutes,
       disconnect,
       cleanupAudio,
+      clearLifecycleTimers,
       startInputCapture,
       lockMicForAi,
       maybeScheduleMicUnlock,
+      applyMicGate,
+      dispatchTextOnSession,
     ],
   );
 
@@ -832,14 +1011,7 @@ export function useLiveAPI({
       void sessionRef.current.then((session: any) => {
         if (!isSessionActiveRef.current) return;
         try {
-          if (/gemini-(3|4)/i.test(activeModelRef.current)) {
-            session.sendRealtimeInput({ text });
-          } else {
-            session.sendClientContent({
-              turns: [{ role: "user", parts: [{ text }] }],
-              turnComplete: true,
-            });
-          }
+          dispatchTextOnSession(session, text);
         } catch (err) {
           console.error("Failed to send text turn:", err);
           serverTurnActiveRef.current = false;
@@ -847,7 +1019,7 @@ export function useLiveAPI({
         }
       });
     },
-    [lockMicForAi, maybeScheduleMicUnlock],
+    [dispatchTextOnSession, lockMicForAi, maybeScheduleMicUnlock],
   );
 
   const finishUserTurn = useCallback(() => {

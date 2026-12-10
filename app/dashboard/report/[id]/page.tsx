@@ -5,6 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
 import { getSessionById, updateSession } from '@/lib/data-service';
 import { SCORE_DIMENSIONS } from '@/lib/report-templates';
+import { supabase } from '@/lib/supabase';
+import { notifyReportValidated } from '@/app/actions/email';
 import Link from 'next/link';
 import { ArrowLeft, Download, FileText, CheckCircle, AlertTriangle, RefreshCw, Loader2, BarChart2, Activity, ShieldCheck } from 'lucide-react';
 import * as motion from 'motion/react-client';
@@ -148,6 +150,16 @@ export default function ReportPage() {
         expertId: reviewerId
       });
       setSession({ ...session, status: 'completed', isVerifiedByExpert: true, expertFeedback, expertScores: parsed });
+
+      try {
+        const { data: { session: authSession } } = await supabase.auth.getSession();
+        if (authSession?.access_token) {
+          await notifyReportValidated(authSession.access_token, session.id);
+        }
+      } catch (emailErr) {
+        console.error('Failed to send validated report email:', emailErr);
+      }
+
       alert("Laporan berhasil divalidasi dan disetujui!");
     } catch (e) {
       console.error(e);
