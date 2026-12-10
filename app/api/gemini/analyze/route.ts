@@ -73,20 +73,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const rawExpr = body?.expressionData;
+  const hasExpr =
+    rawExpr &&
+    typeof rawExpr === 'object' &&
+    typeof rawExpr.totalFramesAnalyzed === 'number' &&
+    rawExpr.totalFramesAnalyzed > 0;
+
   const rawTranscript = body?.transcript;
-  if (!Array.isArray(rawTranscript) || rawTranscript.length < 2 || rawTranscript.length > 300) {
+  if (!Array.isArray(rawTranscript) || rawTranscript.length > 300) {
     return NextResponse.json(
-      { error: 'Transcript must contain between 2 and 300 turns.' },
+      { error: 'Transcript must be an array with at most 300 turns.' },
       { status: 400 },
     );
   }
 
   const transcriptLines: string[] = [];
+  let userTurnCount = 0;
   let totalTranscriptChars = 0;
   for (const item of rawTranscript) {
     if (!item || typeof item !== 'object' || typeof item.text !== 'string') continue;
     const text = item.text.trim().slice(0, 4000);
     if (!text) continue;
+    if (item.role === 'user') userTurnCount += 1;
     const speaker = item.role === 'user' ? 'Candidate' : 'Interviewer';
     const line = `${speaker}: ${text}`;
     totalTranscriptChars += line.length + 1;
@@ -99,9 +108,9 @@ export async function POST(request: NextRequest) {
     transcriptLines.push(line);
   }
 
-  if (transcriptLines.length < 2) {
+  if (transcriptLines.length < 1 && !hasExpr) {
     return NextResponse.json(
-      { error: 'Transcript does not contain enough valid dialogue.' },
+      { error: 'Transkrip atau data ekspresi minimal memiliki 1 dialog untuk dianalisis.' },
       { status: 400 },
     );
   }
@@ -124,14 +133,19 @@ export async function POST(request: NextRequest) {
     'Use balanced criteria for communication, technical depth, problem solving, and culture fit.',
     4000,
   );
-  const transcriptText = transcriptLines.join('\n');
+  const transcriptText =
+    transcriptLines.length > 0
+      ? transcriptLines.join('\n')
+      : '(Sesi berakhir sangat singkat sebelum jawaban lisan tercatat. Evaluasi difokuskan pada kesiapan sesi dan data ekspresi webcam yang tersedia.)';
 
-  const rawExpr = body?.expressionData;
-  const hasExpr =
-    rawExpr &&
-    typeof rawExpr === 'object' &&
-    typeof rawExpr.totalFramesAnalyzed === 'number' &&
-    rawExpr.totalFramesAnalyzed > 0;
+  const shortSessionNote =
+    userTurnCount <= 1
+      ? '\nNote: This is a brief/demo session with limited spoken turns. Still produce a complete, fair, objective evaluation based on all observed dialogue and facial expression telemetry. Explicitly note in weaknesses and STAR fields where additional elaboration would strengthen the answer.'
+      : '';
+
+  const outputLanguageInstruction = /indo|id/i.test(language)
+    ? 'Write all descriptive strings (strengths, weaknesses, overallFeedback, expressionFeedback, starAnalysis values) in clear, natural Bahasa Indonesia.'
+    : `Write all descriptive strings in ${language}.`;
 
   const expressionSection = hasExpr
     ? `
@@ -156,8 +170,11 @@ ${scoringGuide}
 
 Transcript:
 ${transcriptText}
+${shortSessionNote}
 
 ${expressionSection}
+
+${outputLanguageInstruction}
 
 Provide a detailed analysis including:
 1. Key Strengths (list of 3-5 points)

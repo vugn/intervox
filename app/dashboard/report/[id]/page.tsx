@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
 import { getSessionById, updateSession } from '@/lib/data-service';
@@ -22,6 +22,79 @@ export default function ReportPage() {
   const [expertFeedback, setExpertFeedback] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [expertScores, setExpertScores] = useState<Record<string, string>>({});
+  const autoTriggeredRef = useRef(false);
+
+  const runAnalysisForSession = useCallback(async (targetSession: any) => {
+    const hasTranscript =
+      Array.isArray(targetSession?.transcript) &&
+      targetSession.transcript.some((t: any) => typeof t?.text === 'string' && t.text.trim().length > 0);
+    const hasExpression = Boolean(
+      targetSession?.expressionData && targetSession.expressionData.totalFramesAnalyzed > 0,
+    );
+
+    if (!hasTranscript && !hasExpression) {
+      setAnalysisError('Sesi belum memiliki dialog atau data ekspresi kamera untuk dianalisis.');
+      return;
+    }
+
+    setIsAnalyzing(true);
+    setAnalysisError('');
+
+    try {
+      const { analyzeInterview } = await import('@/lib/analyze-interview');
+      const result = await analyzeInterview({
+        sessionId: targetSession.id,
+        transcript: Array.isArray(targetSession.transcript) ? targetSession.transcript : [],
+        role: targetSession.jobRole || targetSession.roleTarget || 'General',
+        language: targetSession.language || 'English',
+        difficulty: targetSession.difficulty || 'medium',
+        interviewType: targetSession.moduleType || 'Professional',
+        moduleCategory: targetSession.categoryId || 'General',
+        expressionData: targetSession.expressionData,
+      });
+
+      if (result) {
+        const updatedSession = await getSessionById(targetSession.id);
+        if (updatedSession) {
+          setSession({ ...updatedSession, id: targetSession.id });
+        }
+      } else {
+        setAnalysisError('Analisis AI gagal dijalankan. Silakan coba lagi.');
+      }
+    } catch (error: any) {
+      console.error('Analysis error:', error);
+      setAnalysisError(error?.message || 'Terjadi kesalahan saat menganalisis sesi.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authLoading || loading || !session || isAnalyzing || autoTriggeredRef.current) return;
+    const needsAnalysis =
+      !session.analysis ||
+      !session.analysis.scores ||
+      session.status === 'pending_analysis' ||
+      session.status === 'analyzing';
+    if (!needsAnalysis) return;
+
+    const shouldAutoAnalyze =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autoAnalyze') === '1';
+
+    if (shouldAutoAnalyze) {
+      const hasTranscript =
+        Array.isArray(session.transcript) &&
+        session.transcript.some((t: any) => typeof t?.text === 'string' && t.text.trim().length > 0);
+      const hasExpression = Boolean(
+        session.expressionData && session.expressionData.totalFramesAnalyzed > 0,
+      );
+      if (hasTranscript || hasExpression) {
+        autoTriggeredRef.current = true;
+        void runAnalysisForSession(session);
+      }
+    }
+  }, [authLoading, loading, session, isAnalyzing, runAnalysisForSession]);
 
   useEffect(() => {
     const fetchSession = async () => {
@@ -87,7 +160,7 @@ export default function ReportPage() {
   if (authLoading || loading) {
     return (
       <div className="flex-1 flex items-center justify-center p-4">
-        <div className="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
+        <div className="w-10 h-10 border-2 border-[#E6E4DF] border-t-[#1D4ED8] rounded-full animate-spin"></div>
       </div>
     );
   }
@@ -95,11 +168,11 @@ export default function ReportPage() {
   if (!session) {
     return (
       <div className="flex-1 flex items-center justify-center p-4">
-        <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 text-center max-w-md w-full">
-          <h2 className="text-xl font-bold text-slate-900 mb-2">Report Not Found</h2>
-          <p className="text-slate-600 mb-6">The interview session you are looking for does not exist or you do not have permission to view it.</p>
-          <Link href="/dashboard" className="bg-indigo-600 text-white px-6 py-3 rounded-xl font-medium hover:bg-indigo-700 transition-colors inline-block">
-            Back to Dashboard
+        <div className="bg-white p-8 rounded-2xl shadow-xs border border-[#E6E4DF] text-center max-w-md w-full">
+          <h2 className="text-xl font-display font-bold text-[#111318] mb-2">Laporan Tidak Ditemukan</h2>
+          <p className="text-[#5B616E] text-sm mb-6">Sesi wawancara yang Anda cari tidak ada atau Anda tidak memiliki akses ke laporan ini.</p>
+          <Link href="/dashboard" className="bg-[#1D4ED8] text-white px-6 py-3 rounded-xl font-semibold hover:bg-[#1E40AF] transition-colors inline-block text-sm">
+            Kembali ke Dashboard
           </Link>
         </div>
       </div>
@@ -111,42 +184,8 @@ export default function ReportPage() {
   const canVerifyExpert = ['lecturer', 'administrator'].includes(userData?.role);
 
   const handleRunAnalysis = async () => {
-    if (!session.transcript || session.transcript.length < 2) {
-      setAnalysisError('Transcript is too short to analyze. Please complete a longer interview.');
-      return;
-    }
-
-    setIsAnalyzing(true);
-    setAnalysisError('');
-
-    try {
-      const { analyzeInterview } = await import('@/lib/analyze-interview');
-      const result = await analyzeInterview({
-        sessionId: session.id,
-        transcript: session.transcript,
-        role: session.jobRole || session.roleTarget || 'General',
-        language: session.language || 'English',
-        difficulty: session.difficulty || 'medium',
-        interviewType: session.moduleType || 'Professional',
-        moduleCategory: session.categoryId || 'General',
-        expressionData: session.expressionData,
-      });
-
-      if (result) {
-        // Reload session data to show the new analysis
-        const updatedSession = await getSessionById(session.id);
-        if (updatedSession) {
-          setSession({ ...updatedSession, id: session.id });
-        }
-      } else {
-        setAnalysisError('AI analysis failed. Please try again.');
-      }
-    } catch (error: any) {
-      console.error('Analysis error:', error);
-      setAnalysisError(error?.message || 'An error occurred during analysis.');
-    } finally {
-      setIsAnalyzing(false);
-    }
+    if (!session) return;
+    await runAnalysisForSession(session);
   };
 
   // Block student if pending verification
@@ -173,44 +212,44 @@ export default function ReportPage() {
   if (!analysis || !analysis.scores || session.status === 'pending_analysis' || session.status === 'analyzing') {
     return (
       <div className="container mx-auto px-4 py-8 max-w-2xl">
-        <Link href="/dashboard" className="inline-flex items-center text-sm font-medium text-slate-500 hover:text-slate-900 transition-colors mb-4">
+        <Link href="/dashboard" className="inline-flex items-center text-sm font-medium text-[#5B616E] hover:text-[#111318] transition-colors mb-4">
           <ArrowLeft className="w-4 h-4 mr-1" />
-          Back to Dashboard
+          Kembali ke Dashboard
         </Link>
-        <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 text-center">
+        <div className="bg-white p-8 rounded-2xl shadow-xs border border-[#E6E4DF] text-center">
           {isAnalyzing ? (
             <>
-              <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-indigo-50 flex items-center justify-center">
-                <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+              <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-[#EFF4FF] border border-[#DBEAFE] flex items-center justify-center">
+                <Loader2 className="w-7 h-7 text-[#1D4ED8] animate-spin" />
               </div>
-              <h2 className="text-xl font-bold text-slate-900 mb-2">Analyzing Your Interview...</h2>
-              <p className="text-slate-600 mb-2">AI is reviewing your transcript and generating scores.</p>
-              <p className="text-sm text-slate-400">This may take up to 60 seconds.</p>
+              <h2 className="text-xl font-display font-bold text-[#111318] mb-2">Menganalisis Wawancara...</h2>
+              <p className="text-[#5B616E] text-sm mb-2">AI sedang mengevaluasi transkrip dan data ekspresi wajah untuk menyusun skor STAR.</p>
+              <p className="text-xs text-[#848B98]">Proses ini umumnya selesai dalam beberapa detik.</p>
             </>
           ) : (
             <>
-              <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-indigo-50 flex items-center justify-center">
-                <BarChart2 className="w-8 h-8 text-indigo-500" />
+              <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-[#EFF4FF] border border-[#DBEAFE] flex items-center justify-center">
+                <BarChart2 className="w-7 h-7 text-[#1D4ED8]" />
               </div>
-              <h2 className="text-xl font-bold text-slate-900 mb-2">Analysis Ready to Run</h2>
-              <p className="text-slate-600 mb-6">
-                Your interview transcript has been saved. Click below to run the AI analysis and get your scores.
+              <h2 className="text-xl font-display font-bold text-[#111318] mb-2">Analisis Siap Dijalankan</h2>
+              <p className="text-[#5B616E] text-sm mb-6">
+                Transkrip sesi wawancara Anda telah tersimpan. Klik tombol di bawah ini untuk menghasilkan skor dan laporan evaluasi.
               </p>
               {analysisError && (
                 <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
                   {analysisError}
                 </div>
               )}
-              <div className="flex justify-center gap-3">
+              <div className="flex flex-wrap justify-center gap-3">
                 <button
                   onClick={handleRunAnalysis}
-                  className="bg-indigo-600 text-white px-6 py-3 rounded-xl font-semibold hover:bg-indigo-700 transition-colors inline-flex items-center gap-2"
+                  className="bg-[#1D4ED8] text-white px-6 py-3 rounded-xl font-semibold text-sm hover:bg-[#1E40AF] transition-colors inline-flex items-center gap-2"
                 >
                   <BarChart2 className="w-4 h-4" />
-                  Run AI Analysis
+                  Jalankan Analisis AI
                 </button>
-                <Link href="/dashboard" className="border border-slate-200 text-slate-700 px-6 py-3 rounded-xl font-medium hover:bg-slate-50 transition-colors">
-                  Later
+                <Link href="/dashboard" className="border border-[#E6E4DF] text-[#111318] px-6 py-3 rounded-xl font-medium text-sm hover:bg-[#F3F2EE] transition-colors">
+                  Nanti Saja
                 </Link>
               </div>
             </>

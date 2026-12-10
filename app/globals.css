@@ -1,6 +1,63 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
+@theme inline {
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg-page: #FAF9F7;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F3F2EE;
+  --border-hairline: #E6E4DF;
+  --border-strong: #D0CEC7;
+  --text-ink: #111318;
+  --text-muted: #5B616E;
+  --text-faint: #848B98;
+  --accent-primary: #1D4ED8;
+  --accent-hover: #1E40AF;
+  --accent-tint: #EFF4FF;
+  --studio-bg: #0B0E14;
+  --studio-surface: #131822;
+  --studio-border: #222938;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-page);
+    color: var(--text-ink);
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
 body.wf-mode {
   background: #f5f5f5 !important;
   color: #1f2937 !important;

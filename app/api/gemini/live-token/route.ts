@@ -55,6 +55,11 @@ export async function POST(request: NextRequest) {
   const rawLanguage = typeof body?.language === 'string' ? body.language.trim() : '';
   const langCode = LANGUAGE_CODES[rawLanguage] || LANGUAGE_CODES.English;
 
+  const rawDuration = Number(body?.durationMinutes);
+  const safeDurationMinutes = Number.isFinite(rawDuration)
+    ? Math.max(2, Math.min(25, Math.round(rawDuration)))
+    : 15;
+
   const trimmedInstruction =
     typeof body?.systemInstruction === 'string' ? body.systemInstruction.trim() : '';
   if (!trimmedInstruction || trimmedInstruction.length > 12000) {
@@ -105,7 +110,8 @@ export async function POST(request: NextRequest) {
       httpOptions: { apiVersion: 'v1alpha' },
     });
 
-    const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const tokenLifetimeMinutes = Math.min(30, safeDurationMinutes + 5);
+    const expireTime = new Date(Date.now() + tokenLifetimeMinutes * 60 * 1000).toISOString();
     const newSessionExpireTime = new Date(Date.now() + 2 * 60 * 1000).toISOString();
 
     const authToken = await ai.authTokens.create({

@@ -55,12 +55,14 @@ export function useLiveAPI({
   systemInstruction,
   voiceName = "Zephyr",
   language = "English",
+  durationMinutes = 15,
   inputDeviceId,
   outputDeviceId,
 }: {
   systemInstruction: string;
   voiceName?: string;
   language?: string;
+  durationMinutes?: number;
   inputDeviceId?: string;
   outputDeviceId?: string;
 }) {
@@ -474,6 +476,7 @@ export function useLiveAPI({
           body: JSON.stringify({
             voiceName,
             language,
+            durationMinutes,
             systemInstruction,
           }),
         });
@@ -770,6 +773,7 @@ export function useLiveAPI({
       systemInstruction,
       voiceName,
       language,
+      durationMinutes,
       disconnect,
       cleanupAudio,
       startInputCapture,
